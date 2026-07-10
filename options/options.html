@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Keka Leave Calculator Settings</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../dist/tailwind.css">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 text-gray-800 dark:text-gray-100 min-h-screen transition-colors duration-200 py-10 px-4">
+  <div class="max-w-4xl mx-auto flex flex-col gap-8">
+    
+    <!-- HEADER -->
+    <header class="flex justify-between items-center pb-4 border-b border-gray-200 dark:border-gray-800">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/20">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-2xl font-extrabold tracking-tight">Keka Leave Calculator</h1>
+          <p class="text-sm text-gray-500 dark:text-gray-400">Configure your attendance preferences and view history</p>
+        </div>
+      </div>
+      
+      <!-- Theme Switcher / Info -->
+      <div class="text-xs text-gray-400 dark:text-gray-500 font-medium bg-gray-100 dark:bg-gray-800 px-3 py-1.5 rounded-full border border-gray-200 dark:border-gray-700">
+        v1.0.0 (Local-only)
+      </div>
+    </header>
+
+    <main class="grid grid-cols-1 md:grid-cols-3 gap-8">
+      
+      <!-- LEFT: SETTINGS FORM -->
+      <section class="md:col-span-2 flex flex-col gap-6">
+        <form id="settings-form" class="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-sm border border-gray-200/60 dark:border-gray-750 flex flex-col gap-6">
+          
+          <h2 class="text-lg font-bold flex items-center gap-2 border-b border-gray-100 dark:border-gray-700 pb-3">
+            <span class="w-1.5 h-4 bg-blue-600 rounded-full inline-block"></span>
+            Attendance Configuration
+          </h2>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <!-- Weekly Hours -->
+            <div class="flex flex-col gap-1.5">
+              <label for="weeklyHours" class="text-sm font-semibold text-gray-700 dark:text-gray-300">Weekly Required Hours</label>
+              <input type="number" id="weeklyHours" min="1" max="168" required
+                class="px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all">
+              <p class="text-xs text-gray-400">Typically 45 hours for standard shifts.</p>
+            </div>
+
+            <!-- Minimum Percentage -->
+            <div class="flex flex-col gap-1.5">
+              <label for="minimumPercentage" class="text-sm font-semibold text-gray-700 dark:text-gray-300">Minimum Attendance %</label>
+              <input type="number" id="minimumPercentage" min="0" max="100" step="0.01" required
+                class="px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all">
+              <p class="text-xs text-gray-400">Target percentage (e.g. 98.51%).</p>
+            </div>
+
+            <!-- Lunch Break -->
+            <div class="flex flex-col gap-1.5">
+              <label for="lunchBreakMinutes" class="text-sm font-semibold text-gray-700 dark:text-gray-300">Lunch Break (minutes)</label>
+              <input type="number" id="lunchBreakMinutes" min="0" max="240"
+                class="px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all">
+              <p class="text-xs text-gray-400">Optional lunch break padding.</p>
+            </div>
+
+            <!-- Theme Selector -->
+            <div class="flex flex-col gap-1.5">
+              <label for="theme" class="text-sm font-semibold text-gray-700 dark:text-gray-300">Theme Mode</label>
+              <select id="theme"
+                class="px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all">
+                <option value="light">Light Mode</option>
+                <option value="dark">Dark Mode</option>
+                <option value="system">Follow System</option>
+              </select>
+              <p class="text-xs text-gray-400">Choose your visual appearance.</p>
+            </div>
+          </div>
+
+          <!-- CHECKBOXES -->
+          <div class="flex flex-col gap-4 bg-gray-50 dark:bg-gray-900/40 p-4 rounded-xl border border-gray-150 dark:border-gray-750">
+            
+            <!-- Notifications Toggle -->
+            <label class="relative flex items-center justify-between cursor-pointer">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-bold text-gray-700 dark:text-gray-300">Enable Desktop Notifications</span>
+                <span class="text-xs text-gray-400">Notify me immediately when required weekly hours are completed.</span>
+              </div>
+              <input type="checkbox" id="notificationsEnabled" class="sr-only peer">
+              <div class="w-11 h-6 bg-gray-200 dark:bg-gray-750 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:right-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 relative"></div>
+            </label>
+
+            <!-- Floating Widget Toggle -->
+            <label class="relative flex items-center justify-between cursor-pointer border-t border-gray-200/40 dark:border-gray-700/40 pt-4">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-bold text-gray-700 dark:text-gray-300">Show Floating Widget</span>
+                <span class="text-xs text-gray-400">Inject an interactive floating widget directly into the Keka webpage.</span>
+              </div>
+              <input type="checkbox" id="widgetEnabled" class="sr-only peer">
+              <div class="w-11 h-6 bg-gray-200 dark:bg-gray-750 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:right-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 relative"></div>
+            </label>
+
+            <!-- Auto Refresh Toggle -->
+            <label class="relative flex items-center justify-between cursor-pointer border-t border-gray-200/40 dark:border-gray-700/40 pt-4">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-bold text-gray-700 dark:text-gray-300">Auto Refresh Calculations</span>
+                <span class="text-xs text-gray-400">Recalculate automatically when the page dynamically updates.</span>
+              </div>
+              <input type="checkbox" id="autoRefresh" class="sr-only peer">
+              <div class="w-11 h-6 bg-gray-200 dark:bg-gray-750 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:right-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 relative"></div>
+            </label>
+            
+          </div>
+
+          <!-- ACTIONS -->
+          <div class="flex items-center justify-between gap-4 mt-2">
+            <span id="save-status" class="text-sm font-medium text-green-600 dark:text-green-400 opacity-0 transition-opacity duration-300 flex items-center gap-1">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+              </svg>
+              Settings saved successfully!
+            </span>
+            
+            <button type="submit"
+              class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-sm shadow-md shadow-blue-500/10 hover:shadow-blue-500/25 transition-all select-none">
+              Save Changes
+            </button>
+          </div>
+
+        </form>
+      </section>
+
+      <!-- RIGHT: STATS & HELP -->
+      <section class="md:col-span-1 flex flex-col gap-6">
+        
+        <!-- HELP CARD -->
+        <div class="bg-gradient-to-br from-blue-700 to-indigo-800 text-white rounded-2xl p-6 shadow-md border border-blue-800 flex flex-col gap-4">
+          <h3 class="font-extrabold text-base tracking-wide uppercase text-blue-200">How to use</h3>
+          <ul class="text-sm flex flex-col gap-3 text-blue-100/90 leading-relaxed list-disc pl-4">
+            <li>Open your company's <strong>Keka Portal</strong> in Chrome.</li>
+            <li>Navigate to the <strong>Attendance Log</strong> page.</li>
+            <li>The calculator will automatically parse the logs from the screen.</li>
+            <li>View calculations on the floating widget or by clicking the extension icon.</li>
+          </ul>
+          <div class="bg-white/10 p-3 rounded-lg border border-white/10 text-xs text-center font-medium mt-1">
+            Ensure you are on the Attendance tab!
+          </div>
+        </div>
+
+        <!-- SECURITY CARD -->
+        <div class="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200/60 dark:border-gray-750 flex flex-col gap-3 text-sm">
+          <h3 class="font-bold flex items-center gap-2 text-gray-700 dark:text-gray-300">
+            <svg class="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+            </svg>
+            100% Private & Local
+          </h3>
+          <p class="text-gray-500 dark:text-gray-400 text-xs leading-relaxed">
+            All calculations, data parsing, and logs are processed locally on your computer inside the browser. No data ever leaves your device. No cookies or passwords are collected.
+          </p>
+        </div>
+
+      </section>
+
+    </main>
+
+    <!-- BOTTOM: HISTORY SECTION -->
+    <section class="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-sm border border-gray-200/60 dark:border-gray-750 flex flex-col gap-6">
+      
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-gray-100 dark:border-gray-700 pb-3">
+        <h2 class="text-lg font-bold flex items-center gap-2">
+          <span class="w-1.5 h-4 bg-indigo-600 rounded-full inline-block"></span>
+          Attendance History (30 Days)
+        </h2>
+        
+        <div class="flex items-center gap-3 self-end sm:self-auto">
+          <button id="export-csv-btn" class="px-4 py-2 rounded-xl border border-gray-250 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 text-xs font-bold transition-all flex items-center gap-1.5 select-none">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+            </svg>
+            Export CSV
+          </button>
+          
+          <button id="clear-history-btn" class="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 text-xs font-bold transition-all flex items-center gap-1.5 select-none">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+            </svg>
+            Clear History
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto w-full border border-gray-100 dark:border-gray-700/60 rounded-xl">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 text-xs font-semibold uppercase border-b border-gray-150 dark:border-gray-750">
+              <th class="px-6 py-3">Date</th>
+              <th class="px-6 py-3">Completed Hours</th>
+              <th class="px-6 py-3">Earliest Logout Time</th>
+            </tr>
+          </thead>
+          <tbody id="history-table-body" class="text-sm divide-y divide-gray-100 dark:divide-gray-800">
+            <!-- Dynamically populated -->
+            <tr>
+              <td colspan="3" class="px-6 py-10 text-center text-gray-400 dark:text-gray-500 font-medium">No calculation history found. Run calculations on your Keka page to log your progress.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </section>
+
+  </div>
+
+  <script src="../utils/dayjs.min.js"></script>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

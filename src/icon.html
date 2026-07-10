@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+    }
+    svg {
+      width: 90vw;
+      height: 90vh;
+      filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.2));
+    }
+  </style>
+</head>
+<body>
+  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect width="24" height="24" rx="5" fill="url(#grad)" />
+    <!-- Clock face outline -->
+    <circle cx="12" cy="12" r="7.5" stroke="white" stroke-width="1.8" fill="none" />
+    <!-- Clock hands -->
+    <path d="M12 7.5V12L15 14" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <defs>
+      <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#2563eb" />
+        <stop offset="100%" stop-color="#4f46e5" />
+      </linearGradient>
+    </defs>
+  </svg>
+</body>
+</html>

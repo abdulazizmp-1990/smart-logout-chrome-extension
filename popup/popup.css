@@ -1,0 +1,10 @@
+body {
+  font-family: 'Inter', sans-serif;
+}
+
+/* Smooth transition when changing theme/states */
+.transition-all {
+  transition-property: all;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 150ms;
+}

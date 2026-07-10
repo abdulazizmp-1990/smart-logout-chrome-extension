@@ -1,0 +1,20 @@
+{
+  "name": "keka-leave-time-calculator-extension",
+  "version": "1.0.0",
+  "description": "Chrome Extension to calculate Keka leave time automatically from DOM attendance logs.",
+  "main": "background/background.js",
+  "scripts": {
+    "build:css": "tailwindcss -i ./src/tailwind.css -o ./dist/tailwind.css --minify",
+    "watch:css": "tailwindcss -i ./src/tailwind.css -o ./dist/tailwind.css --watch",
+    "build:js": "esbuild content/main.js --bundle --outfile=dist/content.bundle.js --format=iife",
+    "build": "npm run build:css && npm run build:js",
+    "watch:js": "esbuild content/main.js --bundle --outfile=dist/content.bundle.js --format=iife --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1",
+    "tailwindcss": "^3.4.1"
+  },
+  "dependencies": {
+    "dayjs": "^1.11.10"
+  }
+}
