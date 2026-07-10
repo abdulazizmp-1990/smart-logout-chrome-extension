@@ -53,18 +53,6 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "content/main.js",
-        "content/parser.js",
-        "content/calculator.js",
-        "content/widget.js",
-        "content/observer.js",
-        "utils/storage.js",
-        "utils/constants.js",
-        "utils/helpers.js",
-        "utils/dayjs.js",
-        "utils/dayjs.min.js",
-        "utils/customParseFormat.js",
-        "utils/duration.js",
         "dist/tailwind.css"
       ],
       "matches": [
