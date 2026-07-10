@@ -5,6 +5,8 @@
     minimumPercentage: 98.51,
     lunchBreakMinutes: 0,
     // optional additional lunch break adjustment
+    calculationMode: "gross",
+    // 'gross' | 'effective'
     notificationsEnabled: true,
     widgetEnabled: true,
     widgetPosition: { x: 20, y: 80 },
@@ -203,6 +205,7 @@
           data.loginTime = this.findLoginTime(doc);
         }
         data.grossHoursList = this.findAttendanceLogs(doc);
+        data.sessions = this.parseTodayPunches(doc);
         if (data.grossHoursList.length > 0 || data.loginTime) {
           data.isPageSupported = true;
         }
@@ -415,18 +418,24 @@
           const dateText = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx].innerText.trim() : "";
           const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b|\b\d+\s*m\b/i;
           if (durationRegex.test(grossText)) {
-            const isOngoing = grossText.includes("+") || grossText.includes("ongoing") || row.innerText.includes("On Time") || row.innerText.includes("Punching");
-            let minutes = parseDurationToMinutes(grossText);
+            const isOngoing = grossText.includes("+") || effectiveIdx !== -1 && cells[effectiveIdx] && cells[effectiveIdx].innerText.includes("+");
+            let grossMinutes = parseDurationToMinutes(grossText);
+            let effectiveMinutes = grossMinutes;
+            if (effectiveIdx !== -1 && cells[effectiveIdx]) {
+              effectiveMinutes = parseDurationToMinutes(cells[effectiveIdx].innerText);
+            }
             if (effectiveIdx !== -1 && breakIdx !== -1 && cells[effectiveIdx] && cells[breakIdx]) {
               const effMins = parseDurationToMinutes(cells[effectiveIdx].innerText);
               const brkMins = parseDurationToMinutes(cells[breakIdx].innerText);
-              if (minutes < effMins) {
-                minutes = effMins + brkMins;
+              if (grossMinutes < effMins) {
+                grossMinutes = effMins + brkMins;
               }
             }
             logs.push({
               date: dateText || `Day ${logs.length + 1}`,
-              minutes,
+              minutes: grossMinutes,
+              effectiveMinutes,
+              grossMinutes,
               text: grossText,
               isOngoing
             });
@@ -476,6 +485,8 @@
             logs.push({
               date: dayName,
               minutes,
+              effectiveMinutes: minutes,
+              grossMinutes: minutes,
               text: matchedText,
               isOngoing
             });
@@ -514,6 +525,8 @@
                 logs.push({
                   date: line,
                   minutes,
+                  effectiveMinutes: minutes,
+                  grossMinutes: minutes,
                   text: durMatch[0],
                   isOngoing
                 });
@@ -621,6 +634,69 @@
       }
       return null;
     }
+    /**
+     * Parses detailed punch lists (IN/OUT sessions) from open popovers/drawers in the DOM.
+     */
+    static parseTodayPunches(doc) {
+      const punches = [];
+      const timeWithSecondsRegex = /\b\d{1,2}:\d{2}:\d{2}\s*[AP]M\b/gi;
+      if (!doc.body) return punches;
+      const textNodes = [];
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null, false);
+      let node;
+      while (node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent) {
+          const tagName = parent.tagName.toLowerCase();
+          if (tagName === "script" || tagName === "style" || tagName === "noscript") {
+            continue;
+          }
+        }
+        const txt = node.textContent.trim();
+        if (timeWithSecondsRegex.test(txt) || /^\s*MISSING\s*$/i.test(txt)) {
+          timeWithSecondsRegex.lastIndex = 0;
+          textNodes.push(txt);
+        }
+      }
+      const punchItems = [];
+      textNodes.forEach((txt) => {
+        timeWithSecondsRegex.lastIndex = 0;
+        const matches = txt.match(timeWithSecondsRegex);
+        if (matches) {
+          matches.forEach((m) => {
+            punchItems.push({ time: m, isMissing: false });
+          });
+        } else if (/^\s*MISSING\s*$/i.test(txt)) {
+          punchItems.push({ time: null, isMissing: true });
+        }
+      });
+      if (punchItems.length === 0) {
+        return punches;
+      }
+      const parsedItems = punchItems.map((item) => {
+        if (item.isMissing || !item.time) return { time: null, isMissing: true, mins: Infinity };
+        const parsed = parseTime(item.time);
+        return {
+          time: item.time,
+          isMissing: false,
+          mins: parsed ? parsed.hour() * 60 + parsed.minute() : 0
+        };
+      });
+      parsedItems.sort((a, b) => a.mins - b.mins);
+      for (let i = 0; i < parsedItems.length; i += 2) {
+        const checkIn = parsedItems[i];
+        const checkOut = parsedItems[i + 1];
+        if (checkIn && !checkIn.isMissing) {
+          punches.push({
+            checkIn: checkIn.time,
+            checkOut: checkOut ? checkOut.time : null,
+            isOngoing: !checkOut || checkOut.isMissing
+          });
+        }
+      }
+      console.log("[Keka Leave Calculator] Parsed detailed punches:", punches);
+      return punches;
+    }
   };
 
   // content/calculator.js
@@ -634,7 +710,7 @@
      */
     static calculate(parsedData, settings, overrideCurrentTime = null) {
       const { grossHoursList = [], loginTime } = parsedData;
-      const { weeklyHours = 45, minimumPercentage = 98.51 } = settings;
+      const { weeklyHours = 45, minimumPercentage = 98.51, calculationMode = "gross", lunchBreakMinutes = 0 } = settings;
       const requiredMinutes = weeklyHours * 60 * (minimumPercentage / 100);
       const now = overrideCurrentTime || dayjs_default();
       const todayName = now.format("dddd").toLowerCase();
@@ -646,36 +722,134 @@
         const dateLower = entry.date.toLowerCase();
         return entry.isOngoing || dateLower.includes(todayName) || dateLower.includes(todayNameShort) || dateLower.includes(todayDateStr) || dateLower.includes(todayDateStrAlt) || dateLower.includes("today");
       };
-      const previousCompletedMinutes = grossHoursList.filter((entry) => !isTodayEntry(entry)).reduce((sum, entry) => sum + entry.minutes, 0);
+      const isEffective = calculationMode === "effective";
+      const previousCompletedMinutes = grossHoursList.filter((entry) => !isTodayEntry(entry)).reduce((sum, entry) => {
+        const dailyMinutes = isEffective ? entry.effectiveMinutes !== void 0 ? entry.effectiveMinutes : entry.minutes : entry.grossMinutes !== void 0 ? entry.grossMinutes : entry.minutes;
+        return sum + dailyMinutes;
+      }, 0);
       let todayWorkedMinutes = 0;
       let parsedLoginTime = null;
-      if (loginTime) {
+      let activeSessionCheckIn = null;
+      let completedSessionsSum = 0;
+      const sessions = parsedData.sessions || [];
+      if (sessions.length > 0) {
+        sessions.forEach((session) => {
+          if (!session.isOngoing && session.checkIn && session.checkOut) {
+            const inTime = parseTime(session.checkIn);
+            const outTime = parseTime(session.checkOut);
+            if (inTime && outTime) {
+              completedSessionsSum += outTime.diff(inTime, "minute");
+            }
+          } else if (session.isOngoing && session.checkIn) {
+            activeSessionCheckIn = parseTime(session.checkIn);
+          }
+        });
+        if (activeSessionCheckIn) {
+          const firstSession = sessions[0];
+          parsedLoginTime = parseTime(firstSession.checkIn);
+          if (parsedLoginTime) {
+            parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
+          }
+          const activeCheckInToday = now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second());
+          const elapsedInActive = Math.max(0, now.diff(activeCheckInToday, "minute"));
+          todayWorkedMinutes = completedSessionsSum + elapsedInActive;
+        } else {
+          todayWorkedMinutes = completedSessionsSum;
+          if (sessions.length > 0) {
+            parsedLoginTime = parseTime(sessions[0].checkIn);
+            if (parsedLoginTime) {
+              parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
+            }
+          }
+        }
+      } else if (loginTime) {
         parsedLoginTime = parseTime(loginTime);
         if (parsedLoginTime) {
           parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
           const diffMinutes = now.diff(parsedLoginTime, "minute");
-          todayWorkedMinutes = Math.max(0, diffMinutes);
+          const todayGrossMinutes = Math.max(0, diffMinutes);
+          if (isEffective) {
+            todayWorkedMinutes = Math.max(0, todayGrossMinutes - lunchBreakMinutes);
+          } else {
+            todayWorkedMinutes = todayGrossMinutes;
+          }
         }
       }
       if (todayWorkedMinutes === 0) {
         const todayEntry = grossHoursList.find((entry) => isTodayEntry(entry));
         if (todayEntry) {
-          todayWorkedMinutes = todayEntry.minutes;
+          todayWorkedMinutes = isEffective ? todayEntry.effectiveMinutes !== void 0 ? todayEntry.effectiveMinutes : todayEntry.minutes : todayEntry.grossMinutes !== void 0 ? todayEntry.grossMinutes : todayEntry.minutes;
         }
       }
       const completedMinutes = previousCompletedMinutes + todayWorkedMinutes;
       let remainingMinutes = requiredMinutes - completedMinutes;
       if (remainingMinutes < 0) remainingMinutes = 0;
-      let leaveTimeFormatted = "N/A";
-      let leaveTimeDayjs = null;
+      let dailyLeaveTimeFormatted = "N/A";
+      let dailyLeaveTimeDayjs = null;
+      let weeklyLeaveTimeFormatted = "N/A";
+      let weeklyLeaveTimeDayjs = null;
       if (parsedLoginTime) {
-        const remainingToday = requiredMinutes - previousCompletedMinutes;
-        if (remainingToday > 0) {
-          leaveTimeDayjs = parsedLoginTime.add(remainingToday, "minute");
-          leaveTimeFormatted = leaveTimeDayjs.format("h:mm A");
+        const dailyRequiredMinutes = weeklyHours * 60 / 5 * (minimumPercentage / 100);
+        if (sessions.length > 0) {
+          if (isEffective) {
+            const remainingEffectiveNeeded = Math.max(0, dailyRequiredMinutes - completedSessionsSum);
+            const baseTime = activeSessionCheckIn ? now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second()) : now;
+            const needsBreakOffset = sessions.length <= 1;
+            if (needsBreakOffset) {
+              dailyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, "minute").add(lunchBreakMinutes, "minute");
+            } else {
+              dailyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, "minute");
+            }
+          } else {
+            const firstCheckIn = parseTime(sessions[0].checkIn);
+            if (firstCheckIn) {
+              const firstCheckInToday = now.hour(firstCheckIn.hour()).minute(firstCheckIn.minute()).second(firstCheckIn.second());
+              dailyLeaveTimeDayjs = firstCheckInToday.add(dailyRequiredMinutes, "minute");
+            }
+          }
         } else {
-          leaveTimeDayjs = parsedLoginTime;
-          leaveTimeFormatted = parsedLoginTime.format("h:mm A");
+          if (isEffective) {
+            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, "minute").add(lunchBreakMinutes, "minute");
+          } else {
+            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, "minute");
+          }
+        }
+        if (dailyLeaveTimeDayjs) {
+          dailyLeaveTimeDayjs = dailyLeaveTimeDayjs.add(2, "minute");
+          dailyLeaveTimeFormatted = dailyLeaveTimeDayjs.format("h:mm A");
+        }
+        const remainingWeeklyToday = requiredMinutes - previousCompletedMinutes;
+        if (remainingWeeklyToday > 0) {
+          if (sessions.length > 0) {
+            if (isEffective) {
+              const remainingEffectiveNeeded = Math.max(0, remainingWeeklyToday - completedSessionsSum);
+              const baseTime = activeSessionCheckIn ? now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second()) : now;
+              const needsBreakOffset = sessions.length <= 1;
+              if (needsBreakOffset) {
+                weeklyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, "minute").add(lunchBreakMinutes, "minute");
+              } else {
+                weeklyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, "minute");
+              }
+            } else {
+              const firstCheckIn = parseTime(sessions[0].checkIn);
+              if (firstCheckIn) {
+                const firstCheckInToday = now.hour(firstCheckIn.hour()).minute(firstCheckIn.minute()).second(firstCheckIn.second());
+                weeklyLeaveTimeDayjs = firstCheckInToday.add(remainingWeeklyToday, "minute");
+              }
+            }
+          } else {
+            if (isEffective) {
+              weeklyLeaveTimeDayjs = parsedLoginTime.add(remainingWeeklyToday, "minute").add(lunchBreakMinutes, "minute");
+            } else {
+              weeklyLeaveTimeDayjs = parsedLoginTime.add(remainingWeeklyToday, "minute");
+            }
+          }
+          if (weeklyLeaveTimeDayjs) {
+            weeklyLeaveTimeDayjs = weeklyLeaveTimeDayjs.add(2, "minute");
+            weeklyLeaveTimeFormatted = weeklyLeaveTimeDayjs.format("h:mm A");
+          }
+        } else {
+          weeklyLeaveTimeFormatted = "Already Met";
         }
       }
       return {
@@ -685,9 +859,12 @@
         previousCompletedMinutes: Math.round(previousCompletedMinutes),
         todayWorkedMinutes: Math.round(todayWorkedMinutes),
         loginTimeFormatted: parsedLoginTime ? parsedLoginTime.format("hh:mm A") : "N/A",
-        leaveTimeFormatted,
+        leaveTimeFormatted: dailyLeaveTimeFormatted,
+        dailyLeaveTimeFormatted,
+        weeklyLeaveTimeFormatted,
         isTargetMet: remainingMinutes <= 0,
-        leaveTimeDayjs,
+        isWeeklyTargetMet: remainingMinutes <= 0,
+        leaveTimeDayjs: dailyLeaveTimeDayjs,
         rawLoginTime: loginTime
       };
     }
@@ -784,6 +961,9 @@
       const remaining = results.remainingMinutes !== void 0 ? formatMinutesToHours(results.remainingMinutes) : "--h --m";
       const leaveAt = results.leaveTimeFormatted || "--:-- PM";
       const targetMet = results.isTargetMet || false;
+      const dailyLeaveAt = results.dailyLeaveTimeFormatted || "--:-- PM";
+      const weeklyLeaveAt = results.weeklyLeaveTimeFormatted || "--:-- PM";
+      const weeklyTargetMet = results.isWeeklyTargetMet || false;
       const collapsedClass = this.collapsed ? "w-14 h-14 rounded-full" : "w-72 rounded-2xl";
       this.widgetEl.innerHTML = `
       <div class="keka-widget-body bg-white/95 dark:bg-gray-900/95 backdrop-blur-md shadow-2xl border border-gray-200 dark:border-gray-800 text-gray-900 dark:text-gray-100 ${collapsedClass} overflow-hidden font-sans transition-all duration-300 flex flex-col select-none">
@@ -817,6 +997,14 @@
           </div>
         </div>
 
+        <!-- SIMULATION BANNER -->
+        ${results.isSimulation && !this.collapsed ? `
+          <div id="simulation-banner" class="bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs px-4 py-2 border-b border-amber-500/20 flex justify-between items-center transition-all">
+            <span class="font-medium">Simulating: <strong>${results.simulationDateFormatted}</strong></span>
+            <button id="reset-simulation-btn" class="font-bold underline hover:text-amber-800 dark:hover:text-amber-200 transition-colors focus:outline-none">Reset</button>
+          </div>
+        ` : ""}
+
         <!-- COLLAPSED STATE SHORTCUT -->
         ${this.collapsed ? `
           <div id="collapsed-trigger" class="flex-1 flex items-center justify-center cursor-pointer bg-blue-50 dark:bg-blue-950/20 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors py-2.5" title="Expand Widget">
@@ -840,11 +1028,21 @@
               </div>
             </div>
 
-            <!-- Leave At Banner -->
-            <div class="p-3.5 rounded-xl flex flex-col items-center justify-center text-center ${targetMet ? "bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900/30" : "bg-blue-50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30"}">
-              <p class="text-xs text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Earliest Logout Time</p>
-              <p class="text-2xl font-extrabold ${targetMet ? "text-green-600 dark:text-green-400" : "text-blue-600 dark:text-blue-400"} tracking-tight mt-1">${leaveAt}</p>
-              ${targetMet ? '<p class="text-[10px] text-green-600 dark:text-green-500 font-semibold mt-1">Weekly Target Completed!</p>' : ""}
+            <!-- Earliest Logout Times Grid -->
+            <div class="grid grid-cols-2 gap-3">
+              <!-- Daily Earliest Logout -->
+              <div class="p-3 rounded-xl flex flex-col items-center justify-center text-center bg-blue-50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30">
+                <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Daily Logout</p>
+                <p class="text-lg font-extrabold text-blue-600 dark:text-blue-400 tracking-tight mt-0.5">${dailyLeaveAt}</p>
+                <p class="text-[8px] text-gray-400 dark:text-gray-500 font-medium italic mt-0.5">(9h target +2m)</p>
+              </div>
+
+              <!-- Weekly Earliest Logout -->
+              <div class="p-3 rounded-xl flex flex-col items-center justify-center text-center ${weeklyTargetMet ? "bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900/30" : "bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30"}">
+                <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Weekly Logout</p>
+                <p class="text-lg font-extrabold ${weeklyTargetMet ? "text-green-600 dark:text-green-400" : "text-indigo-600 dark:text-indigo-400"} tracking-tight mt-0.5">${weeklyLeaveAt}</p>
+                <p class="text-[8px] ${weeklyTargetMet ? "text-green-500 dark:text-green-500 font-semibold" : "text-gray-400 dark:text-gray-500 font-medium italic"} mt-0.5">${weeklyTargetMet ? "Target Completed!" : "(weekly target +2m)"}</p>
+              </div>
             </div>
 
           </div>
@@ -935,6 +1133,13 @@
           StorageManager.saveSettings({ widgetEnabled: false });
         });
       }
+      const resetSimulationBtn = this.shadowRoot.getElementById("reset-simulation-btn");
+      if (resetSimulationBtn) {
+        resetSimulationBtn.addEventListener("click", () => {
+          const event = new CustomEvent("keka-reset-simulation", { bubbles: true, composed: true });
+          this.widgetEl.dispatchEvent(event);
+        });
+      }
     }
   };
 
@@ -1019,6 +1224,8 @@
       this.observer = null;
       this.lastCalculation = null;
       this.updateIntervalId = null;
+      this.overrideDate = null;
+      this.overrideLoginTime = null;
     }
     /**
      * Initializes the content script.
@@ -1037,6 +1244,10 @@
       }
       this.startRealTimeUpdates();
       this.bindMessages();
+      this.bindRowClick();
+      document.addEventListener("keka-reset-simulation", () => {
+        this.resetSimulation();
+      });
     }
     /**
      * Performs the parsing, calculation, storage updates, history logging, and badge/notification triggers.
@@ -1048,7 +1259,14 @@
           this.widget.destroy();
           return;
         }
-        const results = KekaCalculator.calculate(parsedData, this.settings);
+        if (this.overrideDate && this.overrideLoginTime) {
+          parsedData.loginTime = this.overrideLoginTime;
+        }
+        const results = KekaCalculator.calculate(parsedData, this.settings, this.overrideDate);
+        if (this.overrideDate) {
+          results.isSimulation = true;
+          results.simulationDateFormatted = this.overrideDate.format("dddd, D MMM");
+        }
         this.lastCalculation = results;
         if (this.settings.widgetEnabled) {
           if (!this.widget.container) {
@@ -1065,7 +1283,7 @@
           timestamp: Date.now(),
           shift: parsedData.shift
         } });
-        if (results.loginTimeFormatted !== "N/A" && results.completedMinutes > 0) {
+        if (!this.overrideDate && results.loginTimeFormatted !== "N/A" && results.completedMinutes > 0) {
           const todayStr = dayjs_default().format("YYYY-MM-DD");
           await StorageManager.addHistoryEntry({
             date: todayStr,
@@ -1146,6 +1364,74 @@
         })();
         return true;
       });
+    }
+    /**
+     * Listens for click events on the Keka attendance table rows to trigger simulations.
+     */
+    bindRowClick() {
+      document.addEventListener("click", (event) => {
+        const row = event.target.closest("table tbody tr, table tr");
+        if (!row) return;
+        if (row.querySelector("th") || row.closest("thead")) return;
+        if (row.closest("#keka-leave-calculator-root")) return;
+        const cells = Array.from(row.querySelectorAll("td"));
+        if (cells.length < 2) return;
+        const table = row.closest("table");
+        if (!table) return;
+        const headers = Array.from(table.querySelectorAll("th, thead td")).map((h) => h.innerText.trim().toLowerCase());
+        const dateIdx = headers.findIndex((h) => h.includes("date") || h.includes("day"));
+        const dateCell = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx] : cells[0];
+        const dateText = dateCell.innerText.trim();
+        if (!/\b\d{1,2}\b|\b(mon|tue|wed|thu|fri|sat|sun)\b/i.test(dateText)) return;
+        console.log("[Keka Leave Calculator] Row clicked. Date text:", dateText);
+        setTimeout(async () => {
+          const parsedLoginTime = KekaParser.findLoginTime(document);
+          if (!parsedLoginTime) {
+            console.log("[Keka Leave Calculator] No login time found in DOM for the clicked row.");
+            return;
+          }
+          const parsedDate = this.parseRowDate(dateText);
+          if (!parsedDate || !parsedDate.isValid()) return;
+          console.log("[Keka Leave Calculator] Setting simulation date:", parsedDate.format("YYYY-MM-DD"), "loginTime:", parsedLoginTime);
+          this.overrideDate = parsedDate;
+          this.overrideLoginTime = parsedLoginTime;
+          await this.runCalculation();
+        }, 350);
+      });
+    }
+    /**
+     * Parses various date formats shown in Keka table rows.
+     */
+    parseRowDate(dateText) {
+      if (!dateText) return null;
+      const now = dayjs_default();
+      const cleanText = dateText.replace(/[^a-zA-Z0-9\s,]/g, " ").replace(/\s+/g, " ").trim();
+      let parsed = dayjs_default(cleanText);
+      if (parsed.isValid()) {
+        return parsed.year(now.year());
+      }
+      const numMatch = cleanText.match(/\b\d{1,2}\b/);
+      if (numMatch) {
+        const dayNum = parseInt(numMatch[0], 10);
+        const monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+        const lowerText = cleanText.toLowerCase();
+        const monthIndex = monthNames.findIndex((m) => lowerText.includes(m));
+        let result = now.date(dayNum);
+        if (monthIndex !== -1) {
+          result = result.month(monthIndex);
+        }
+        if (result.isValid()) return result;
+      }
+      return null;
+    }
+    /**
+     * Resets simulation and returns the calculator to today's data.
+     */
+    resetSimulation() {
+      console.log("[Keka Leave Calculator] Resetting simulation back to today.");
+      this.overrideDate = null;
+      this.overrideLoginTime = null;
+      this.runCalculation();
     }
     /**
      * Cleans up running processes when script is unloaded/destroyed.

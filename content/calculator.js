@@ -14,7 +14,7 @@ export class KekaCalculator {
    */
   static calculate(parsedData, settings, overrideCurrentTime = null) {
     const { grossHoursList = [], loginTime } = parsedData;
-    const { weeklyHours = 45, minimumPercentage = 98.51 } = settings;
+    const { weeklyHours = 45, minimumPercentage = 98.51, calculationMode = 'gross', lunchBreakMinutes = 0 } = settings;
 
     // 1. Calculate Required Weekly Minutes
     const requiredMinutes = (weeklyHours * 60) * (minimumPercentage / 100);
@@ -39,23 +39,73 @@ export class KekaCalculator {
     };
 
     // 3. Sum up Completed Minutes for PREVIOUS days
+    const isEffective = calculationMode === 'effective';
     const previousCompletedMinutes = grossHoursList
       .filter(entry => !isTodayEntry(entry))
-      .reduce((sum, entry) => sum + entry.minutes, 0);
+      .reduce((sum, entry) => {
+        const dailyMinutes = isEffective
+          ? (entry.effectiveMinutes !== undefined ? entry.effectiveMinutes : entry.minutes)
+          : (entry.grossMinutes !== undefined ? entry.grossMinutes : entry.minutes);
+        return sum + dailyMinutes;
+      }, 0);
 
     // 4. Calculate Today's worked minutes so far
     let todayWorkedMinutes = 0;
     let parsedLoginTime = null;
+    let activeSessionCheckIn = null;
+    let completedSessionsSum = 0;
 
-    if (loginTime) {
+    const sessions = parsedData.sessions || [];
+
+    if (sessions.length > 0) {
+      // Calculate total completed minutes of all closed sessions today
+      sessions.forEach(session => {
+        if (!session.isOngoing && session.checkIn && session.checkOut) {
+          const inTime = parseTime(session.checkIn);
+          const outTime = parseTime(session.checkOut);
+          if (inTime && outTime) {
+            completedSessionsSum += outTime.diff(inTime, 'minute');
+          }
+        } else if (session.isOngoing && session.checkIn) {
+          activeSessionCheckIn = parseTime(session.checkIn);
+        }
+      });
+
+      // If we have an active ongoing session:
+      if (activeSessionCheckIn) {
+        const firstSession = sessions[0];
+        parsedLoginTime = parseTime(firstSession.checkIn);
+        if (parsedLoginTime) {
+          parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
+        }
+        
+        // Active check-in time converted to today's date
+        const activeCheckInToday = now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second());
+        const elapsedInActive = Math.max(0, now.diff(activeCheckInToday, 'minute'));
+        todayWorkedMinutes = completedSessionsSum + elapsedInActive;
+      } else {
+        // No ongoing session (e.g. checked out already)
+        todayWorkedMinutes = completedSessionsSum;
+        if (sessions.length > 0) {
+          parsedLoginTime = parseTime(sessions[0].checkIn);
+          if (parsedLoginTime) {
+            parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
+          }
+        }
+      }
+    } else if (loginTime) {
+      // Fallback to single login time strategy
       parsedLoginTime = parseTime(loginTime);
       if (parsedLoginTime) {
-        // Set login time to today's date to calculate duration correctly
         parsedLoginTime = now.hour(parsedLoginTime.hour()).minute(parsedLoginTime.minute()).second(parsedLoginTime.second());
-        
-        // Duration in minutes since today's login
         const diffMinutes = now.diff(parsedLoginTime, 'minute');
-        todayWorkedMinutes = Math.max(0, diffMinutes);
+        const todayGrossMinutes = Math.max(0, diffMinutes);
+        
+        if (isEffective) {
+          todayWorkedMinutes = Math.max(0, todayGrossMinutes - lunchBreakMinutes);
+        } else {
+          todayWorkedMinutes = todayGrossMinutes;
+        }
       }
     }
 
@@ -64,7 +114,9 @@ export class KekaCalculator {
     if (todayWorkedMinutes === 0) {
       const todayEntry = grossHoursList.find(entry => isTodayEntry(entry));
       if (todayEntry) {
-        todayWorkedMinutes = todayEntry.minutes;
+        todayWorkedMinutes = isEffective
+          ? (todayEntry.effectiveMinutes !== undefined ? todayEntry.effectiveMinutes : todayEntry.minutes)
+          : (todayEntry.grossMinutes !== undefined ? todayEntry.grossMinutes : todayEntry.minutes);
       }
     }
 
@@ -76,21 +128,83 @@ export class KekaCalculator {
     if (remainingMinutes < 0) remainingMinutes = 0;
 
     // 7. Calculate Earliest Logout Time Today
-    let leaveTimeFormatted = 'N/A';
-    let leaveTimeDayjs = null;
+    let dailyLeaveTimeFormatted = 'N/A';
+    let dailyLeaveTimeDayjs = null;
+    let weeklyLeaveTimeFormatted = 'N/A';
+    let weeklyLeaveTimeDayjs = null;
 
     if (parsedLoginTime) {
-      // Remaining minutes to complete the target today (starting from login time)
-      // Formula: Required - Previous Days Completed
-      const remainingToday = requiredMinutes - previousCompletedMinutes;
+      // A. Daily Logout Time Target
+      const dailyRequiredMinutes = (weeklyHours * 60 / 5) * (minimumPercentage / 100);
       
-      if (remainingToday > 0) {
-        leaveTimeDayjs = parsedLoginTime.add(remainingToday, 'minute');
-        leaveTimeFormatted = leaveTimeDayjs.format('h:mm A');
+      if (sessions.length > 0) {
+        if (isEffective) {
+          const remainingEffectiveNeeded = Math.max(0, dailyRequiredMinutes - completedSessionsSum);
+          const baseTime = activeSessionCheckIn 
+            ? now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second())
+            : now;
+          const needsBreakOffset = sessions.length <= 1;
+          if (needsBreakOffset) {
+            dailyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, 'minute').add(lunchBreakMinutes, 'minute');
+          } else {
+            dailyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, 'minute');
+          }
+        } else {
+          const firstCheckIn = parseTime(sessions[0].checkIn);
+          if (firstCheckIn) {
+            const firstCheckInToday = now.hour(firstCheckIn.hour()).minute(firstCheckIn.minute()).second(firstCheckIn.second());
+            dailyLeaveTimeDayjs = firstCheckInToday.add(dailyRequiredMinutes, 'minute');
+          }
+        }
       } else {
-        // Already met target before today!
-        leaveTimeDayjs = parsedLoginTime;
-        leaveTimeFormatted = parsedLoginTime.format('h:mm A');
+        if (isEffective) {
+          dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, 'minute').add(lunchBreakMinutes, 'minute');
+        } else {
+          dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, 'minute');
+        }
+      }
+
+      if (dailyLeaveTimeDayjs) {
+        dailyLeaveTimeDayjs = dailyLeaveTimeDayjs.add(2, 'minute');
+        dailyLeaveTimeFormatted = dailyLeaveTimeDayjs.format('h:mm A');
+      }
+
+      // B. Weekly Logout Time Target
+      const remainingWeeklyToday = requiredMinutes - previousCompletedMinutes;
+      if (remainingWeeklyToday > 0) {
+        if (sessions.length > 0) {
+          if (isEffective) {
+            const remainingEffectiveNeeded = Math.max(0, remainingWeeklyToday - completedSessionsSum);
+            const baseTime = activeSessionCheckIn 
+              ? now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second())
+              : now;
+            const needsBreakOffset = sessions.length <= 1;
+            if (needsBreakOffset) {
+              weeklyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, 'minute').add(lunchBreakMinutes, 'minute');
+            } else {
+              weeklyLeaveTimeDayjs = baseTime.add(remainingEffectiveNeeded, 'minute');
+            }
+          } else {
+            const firstCheckIn = parseTime(sessions[0].checkIn);
+            if (firstCheckIn) {
+              const firstCheckInToday = now.hour(firstCheckIn.hour()).minute(firstCheckIn.minute()).second(firstCheckIn.second());
+              weeklyLeaveTimeDayjs = firstCheckInToday.add(remainingWeeklyToday, 'minute');
+            }
+          }
+        } else {
+          if (isEffective) {
+            weeklyLeaveTimeDayjs = parsedLoginTime.add(remainingWeeklyToday, 'minute').add(lunchBreakMinutes, 'minute');
+          } else {
+            weeklyLeaveTimeDayjs = parsedLoginTime.add(remainingWeeklyToday, 'minute');
+          }
+        }
+
+        if (weeklyLeaveTimeDayjs) {
+          weeklyLeaveTimeDayjs = weeklyLeaveTimeDayjs.add(2, 'minute');
+          weeklyLeaveTimeFormatted = weeklyLeaveTimeDayjs.format('h:mm A');
+        }
+      } else {
+        weeklyLeaveTimeFormatted = 'Already Met';
       }
     }
 
@@ -101,9 +215,12 @@ export class KekaCalculator {
       previousCompletedMinutes: Math.round(previousCompletedMinutes),
       todayWorkedMinutes: Math.round(todayWorkedMinutes),
       loginTimeFormatted: parsedLoginTime ? parsedLoginTime.format('hh:mm A') : 'N/A',
-      leaveTimeFormatted,
+      leaveTimeFormatted: dailyLeaveTimeFormatted,
+      dailyLeaveTimeFormatted,
+      weeklyLeaveTimeFormatted,
       isTargetMet: remainingMinutes <= 0,
-      leaveTimeDayjs,
+      isWeeklyTargetMet: remainingMinutes <= 0,
+      leaveTimeDayjs: dailyLeaveTimeDayjs,
       rawLoginTime: loginTime
     };
   }

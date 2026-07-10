@@ -124,6 +124,10 @@ export class KekaWidget {
     const leaveAt = results.leaveTimeFormatted || '--:-- PM';
     const targetMet = results.isTargetMet || false;
     
+    const dailyLeaveAt = results.dailyLeaveTimeFormatted || '--:-- PM';
+    const weeklyLeaveAt = results.weeklyLeaveTimeFormatted || '--:-- PM';
+    const weeklyTargetMet = results.isWeeklyTargetMet || false;
+    
     const collapsedClass = this.collapsed ? 'w-14 h-14 rounded-full' : 'w-72 rounded-2xl';
 
     this.widgetEl.innerHTML = `
@@ -160,6 +164,14 @@ export class KekaWidget {
           </div>
         </div>
 
+        <!-- SIMULATION BANNER -->
+        ${results.isSimulation && !this.collapsed ? `
+          <div id="simulation-banner" class="bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs px-4 py-2 border-b border-amber-500/20 flex justify-between items-center transition-all">
+            <span class="font-medium">Simulating: <strong>${results.simulationDateFormatted}</strong></span>
+            <button id="reset-simulation-btn" class="font-bold underline hover:text-amber-800 dark:hover:text-amber-200 transition-colors focus:outline-none">Reset</button>
+          </div>
+        ` : ''}
+
         <!-- COLLAPSED STATE SHORTCUT -->
         ${this.collapsed ? `
           <div id="collapsed-trigger" class="flex-1 flex items-center justify-center cursor-pointer bg-blue-50 dark:bg-blue-950/20 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors py-2.5" title="Expand Widget">
@@ -183,11 +195,21 @@ export class KekaWidget {
               </div>
             </div>
 
-            <!-- Leave At Banner -->
-            <div class="p-3.5 rounded-xl flex flex-col items-center justify-center text-center ${targetMet ? 'bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900/30' : 'bg-blue-50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30'}">
-              <p class="text-xs text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Earliest Logout Time</p>
-              <p class="text-2xl font-extrabold ${targetMet ? 'text-green-600 dark:text-green-400' : 'text-blue-600 dark:text-blue-400'} tracking-tight mt-1">${leaveAt}</p>
-              ${targetMet ? '<p class="text-[10px] text-green-600 dark:text-green-500 font-semibold mt-1">Weekly Target Completed!</p>' : ''}
+            <!-- Earliest Logout Times Grid -->
+            <div class="grid grid-cols-2 gap-3">
+              <!-- Daily Earliest Logout -->
+              <div class="p-3 rounded-xl flex flex-col items-center justify-center text-center bg-blue-50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30">
+                <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Daily Logout</p>
+                <p class="text-lg font-extrabold text-blue-600 dark:text-blue-400 tracking-tight mt-0.5">${dailyLeaveAt}</p>
+                <p class="text-[8px] text-gray-400 dark:text-gray-500 font-medium italic mt-0.5">(9h target +2m)</p>
+              </div>
+
+              <!-- Weekly Earliest Logout -->
+              <div class="p-3 rounded-xl flex flex-col items-center justify-center text-center ${weeklyTargetMet ? 'bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900/30' : 'bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30'}">
+                <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Weekly Logout</p>
+                <p class="text-lg font-extrabold ${weeklyTargetMet ? 'text-green-600 dark:text-green-400' : 'text-indigo-600 dark:text-indigo-400'} tracking-tight mt-0.5">${weeklyLeaveAt}</p>
+                <p class="text-[8px] ${weeklyTargetMet ? 'text-green-500 dark:text-green-500 font-semibold' : 'text-gray-400 dark:text-gray-500 font-medium italic'} mt-0.5">${weeklyTargetMet ? 'Target Completed!' : '(weekly target +2m)'}</p>
+              </div>
             </div>
 
           </div>
@@ -305,12 +327,21 @@ export class KekaWidget {
       });
     }
 
-    // 3. Hide widget
+     // 3. Hide widget
     const closeBtn = this.shadowRoot.getElementById('close-widget-btn');
     if (closeBtn) {
       closeBtn.addEventListener('click', () => {
         this.destroy();
         StorageManager.saveSettings({ widgetEnabled: false });
+      });
+    }
+
+    // 4. Reset simulation
+    const resetSimulationBtn = this.shadowRoot.getElementById('reset-simulation-btn');
+    if (resetSimulationBtn) {
+      resetSimulationBtn.addEventListener('click', () => {
+        const event = new CustomEvent('keka-reset-simulation', { bubbles: true, composed: true });
+        this.widgetEl.dispatchEvent(event);
       });
     }
   }

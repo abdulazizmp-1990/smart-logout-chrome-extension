@@ -6,6 +6,7 @@ const weeklyHoursInput = document.getElementById('weeklyHours');
 const minPercentInput = document.getElementById('minimumPercentage');
 const lunchInput = document.getElementById('lunchBreakMinutes');
 const themeSelect = document.getElementById('theme');
+const calcModeSelect = document.getElementById('calculationMode');
 const notifyCheck = document.getElementById('notificationsEnabled');
 const widgetCheck = document.getElementById('widgetEnabled');
 const autoRefreshCheck = document.getElementById('autoRefresh');
@@ -36,6 +37,7 @@ async function loadSettings() {
   weeklyHoursInput.value = settings.weeklyHours;
   minPercentInput.value = settings.minimumPercentage;
   lunchInput.value = settings.lunchBreakMinutes;
+  calcModeSelect.value = settings.calculationMode || 'gross';
   themeSelect.value = settings.theme;
   
   notifyCheck.checked = settings.notificationsEnabled;
@@ -69,6 +71,7 @@ form.addEventListener('submit', async (e) => {
     weeklyHours: parseFloat(weeklyHoursInput.value),
     minimumPercentage: parseFloat(minPercentInput.value),
     lunchBreakMinutes: parseInt(lunchInput.value, 10) || 0,
+    calculationMode: calcModeSelect.value || 'gross',
     theme: themeSelect.value,
     notificationsEnabled: notifyCheck.checked,
     widgetEnabled: widgetCheck.checked,

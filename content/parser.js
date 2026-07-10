@@ -31,6 +31,9 @@ export class KekaParser {
       // 3. Detect Weekly Attendance Logs (using multiple strategies)
       data.grossHoursList = this.findAttendanceLogs(doc);
 
+      // 4. Parse detailed punches from open popovers/drawers
+      data.sessions = this.parseTodayPunches(doc);
+
       // If we found either a table of logs or today's login time, we consider the page supported.
       if (data.grossHoursList.length > 0 || data.loginTime) {
         data.isPageSupported = true;
@@ -315,24 +318,27 @@ export class KekaParser {
         // Also allow ongoing indicator like "4h 30m +"
         const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b|\b\d+\s*m\b/i;
         if (durationRegex.test(grossText)) {
-          // If this row has a '+' or contains ongoing indicators, let's flag it or parse it
-          const isOngoing = grossText.includes('+') || grossText.includes('ongoing') || row.innerText.includes('On Time') || row.innerText.includes('Punching');
-          
-          // If we also have effective hours and break, we can correct gross hours as fallback
-          let minutes = parseDurationToMinutes(grossText);
-          
+          const isOngoing = grossText.includes('+') || (effectiveIdx !== -1 && cells[effectiveIdx] && cells[effectiveIdx].innerText.includes('+'));
+          let grossMinutes = parseDurationToMinutes(grossText);
+          let effectiveMinutes = grossMinutes;
+
+          if (effectiveIdx !== -1 && cells[effectiveIdx]) {
+            effectiveMinutes = parseDurationToMinutes(cells[effectiveIdx].innerText);
+          }
+
           if (effectiveIdx !== -1 && breakIdx !== -1 && cells[effectiveIdx] && cells[breakIdx]) {
             const effMins = parseDurationToMinutes(cells[effectiveIdx].innerText);
             const brkMins = parseDurationToMinutes(cells[breakIdx].innerText);
-            // Gross hours should be >= effective hours. If OCR/scraping read it weirdly:
-            if (minutes < effMins) {
-              minutes = effMins + brkMins;
+            if (grossMinutes < effMins) {
+              grossMinutes = effMins + brkMins;
             }
           }
 
           logs.push({
             date: dateText || `Day ${logs.length + 1}`,
-            minutes,
+            minutes: grossMinutes,
+            effectiveMinutes,
+            grossMinutes,
             text: grossText,
             isOngoing
           });
@@ -400,6 +406,8 @@ export class KekaParser {
           logs.push({
             date: dayName,
             minutes,
+            effectiveMinutes: minutes,
+            grossMinutes: minutes,
             text: matchedText,
             isOngoing
           });
@@ -455,6 +463,8 @@ export class KekaParser {
               logs.push({
                 date: line,
                 minutes,
+                effectiveMinutes: minutes,
+                grossMinutes: minutes,
                 text: durMatch[0],
                 isOngoing
               });
@@ -577,5 +587,80 @@ export class KekaParser {
       current = current.parentElement;
     }
     return null;
+  }
+
+  /**
+   * Parses detailed punch lists (IN/OUT sessions) from open popovers/drawers in the DOM.
+   */
+  static parseTodayPunches(doc) {
+    const punches = [];
+    const timeWithSecondsRegex = /\b\d{1,2}:\d{2}:\d{2}\s*[AP]M\b/gi;
+    
+    if (!doc.body) return punches;
+    
+    const textNodes = [];
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null, false);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (parent) {
+        const tagName = parent.tagName.toLowerCase();
+        if (tagName === 'script' || tagName === 'style' || tagName === 'noscript') {
+          continue;
+        }
+      }
+      const txt = node.textContent.trim();
+      if (timeWithSecondsRegex.test(txt) || /^\s*MISSING\s*$/i.test(txt)) {
+        timeWithSecondsRegex.lastIndex = 0;
+        textNodes.push(txt);
+      }
+    }
+
+    const punchItems = [];
+    textNodes.forEach(txt => {
+      timeWithSecondsRegex.lastIndex = 0;
+      const matches = txt.match(timeWithSecondsRegex);
+      if (matches) {
+        matches.forEach(m => {
+          punchItems.push({ time: m, isMissing: false });
+        });
+      } else if (/^\s*MISSING\s*$/i.test(txt)) {
+        punchItems.push({ time: null, isMissing: true });
+      }
+    });
+
+    if (punchItems.length === 0) {
+      return punches;
+    }
+
+    // Sort punches chronologically by parsing their times
+    const parsedItems = punchItems.map(item => {
+      if (item.isMissing || !item.time) return { time: null, isMissing: true, mins: Infinity };
+      const parsed = parseTime(item.time);
+      return {
+        time: item.time,
+        isMissing: false,
+        mins: parsed ? parsed.hour() * 60 + parsed.minute() : 0
+      };
+    });
+
+    // Sort ascending
+    parsedItems.sort((a, b) => a.mins - b.mins);
+
+    // Pair check-ins and check-outs
+    for (let i = 0; i < parsedItems.length; i += 2) {
+      const checkIn = parsedItems[i];
+      const checkOut = parsedItems[i + 1];
+      if (checkIn && !checkIn.isMissing) {
+        punches.push({
+          checkIn: checkIn.time,
+          checkOut: checkOut ? checkOut.time : null,
+          isOngoing: !checkOut || checkOut.isMissing
+        });
+      }
+    }
+
+    console.log('[Keka Leave Calculator] Parsed detailed punches:', punches);
+    return punches;
   }
 }

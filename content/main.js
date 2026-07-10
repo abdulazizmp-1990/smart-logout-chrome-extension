@@ -13,6 +13,8 @@ class KekaContentScript {
     this.observer = null;
     this.lastCalculation = null;
     this.updateIntervalId = null;
+    this.overrideDate = null;
+    this.overrideLoginTime = null;
   }
 
   /**
@@ -44,6 +46,14 @@ class KekaContentScript {
 
     // 6. Bind Chrome runtime message listeners
     this.bindMessages();
+
+    // 7. Bind row click listener
+    this.bindRowClick();
+
+    // 8. Bind reset simulation listener
+    document.addEventListener('keka-reset-simulation', () => {
+      this.resetSimulation();
+    });
   }
 
   /**
@@ -60,8 +70,19 @@ class KekaContentScript {
         return;
       }
 
+      // If simulation/override is active, inject the clicked day's login time!
+      if (this.overrideDate && this.overrideLoginTime) {
+        parsedData.loginTime = this.overrideLoginTime;
+      }
+
       // Calculate results
-      const results = KekaCalculator.calculate(parsedData, this.settings);
+      const results = KekaCalculator.calculate(parsedData, this.settings, this.overrideDate);
+      
+      if (this.overrideDate) {
+        results.isSimulation = true;
+        results.simulationDateFormatted = this.overrideDate.format('dddd, D MMM');
+      }
+
       this.lastCalculation = results;
 
       // 1. Update Widget if visible
@@ -83,8 +104,8 @@ class KekaContentScript {
         shift: parsedData.shift
       }});
 
-      // 3. Update History if loginTime and completed hours are valid
-      if (results.loginTimeFormatted !== 'N/A' && results.completedMinutes > 0) {
+      // 3. Update History if loginTime and completed hours are valid (only for real today runs)
+      if (!this.overrideDate && results.loginTimeFormatted !== 'N/A' && results.completedMinutes > 0) {
         const todayStr = dayjs().format('YYYY-MM-DD');
         await StorageManager.addHistoryEntry({
           date: todayStr,
@@ -184,6 +205,103 @@ class KekaContentScript {
       })();
       return true; // Keep channel open for async response
     });
+  }
+
+  /**
+   * Listens for click events on the Keka attendance table rows to trigger simulations.
+   */
+  bindRowClick() {
+    document.addEventListener('click', (event) => {
+      // Find closest tr inside a table
+      const row = event.target.closest('table tbody tr, table tr');
+      if (!row) return;
+
+      // Ignore headers
+      if (row.querySelector('th') || row.closest('thead')) return;
+
+      // Ignore rows inside our own widget root to prevent infinite loop or wrong selections
+      if (row.closest('#keka-leave-calculator-root')) return;
+
+      // Extract cells
+      const cells = Array.from(row.querySelectorAll('td'));
+      if (cells.length < 2) return;
+
+      // Find date cell index based on headers
+      const table = row.closest('table');
+      if (!table) return;
+
+      const headers = Array.from(table.querySelectorAll('th, thead td')).map(h => h.innerText.trim().toLowerCase());
+      const dateIdx = headers.findIndex(h => h.includes('date') || h.includes('day'));
+      
+      const dateCell = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx] : cells[0];
+      const dateText = dateCell.innerText.trim();
+
+      // Check if it's a valid date or day pattern (e.g. contains numbers or weekday names)
+      if (!/\b\d{1,2}\b|\b(mon|tue|wed|thu|fri|sat|sun)\b/i.test(dateText)) return;
+
+      console.log('[Keka Leave Calculator] Row clicked. Date text:', dateText);
+
+      // Wait a moment for Keka's side drawer or popover to open and render the punches (e.g., 350ms)
+      setTimeout(async () => {
+        // Find login time in the DOM (which will be updated by Keka details drawer/popover)
+        const parsedLoginTime = KekaParser.findLoginTime(document);
+        if (!parsedLoginTime) {
+          console.log('[Keka Leave Calculator] No login time found in DOM for the clicked row.');
+          return;
+        }
+
+        // Try parsing row date
+        const parsedDate = this.parseRowDate(dateText);
+        if (!parsedDate || !parsedDate.isValid()) return;
+
+        console.log('[Keka Leave Calculator] Setting simulation date:', parsedDate.format('YYYY-MM-DD'), 'loginTime:', parsedLoginTime);
+
+        this.overrideDate = parsedDate;
+        this.overrideLoginTime = parsedLoginTime;
+
+        // Run calculation with the new override
+        await this.runCalculation();
+      }, 350);
+    });
+  }
+
+  /**
+   * Parses various date formats shown in Keka table rows.
+   */
+  parseRowDate(dateText) {
+    if (!dateText) return null;
+    const now = dayjs();
+    const cleanText = dateText.replace(/[^a-zA-Z0-9\s,]/g, ' ').replace(/\s+/g, ' ').trim();
+    
+    let parsed = dayjs(cleanText);
+    if (parsed.isValid()) {
+      return parsed.year(now.year());
+    }
+
+    const numMatch = cleanText.match(/\b\d{1,2}\b/);
+    if (numMatch) {
+      const dayNum = parseInt(numMatch[0], 10);
+      const monthNames = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+      const lowerText = cleanText.toLowerCase();
+      const monthIndex = monthNames.findIndex(m => lowerText.includes(m));
+      
+      let result = now.date(dayNum);
+      if (monthIndex !== -1) {
+        result = result.month(monthIndex);
+      }
+      if (result.isValid()) return result;
+    }
+    return null;
+  }
+
+  /**
+   * Resets simulation and returns the calculator to today's data.
+   */
+  resetSimulation() {
+    console.log('[Keka Leave Calculator] Resetting simulation back to today.');
+    this.overrideDate = null;
+    this.overrideLoginTime = null;
+    this.runCalculation();
   }
 
   /**
