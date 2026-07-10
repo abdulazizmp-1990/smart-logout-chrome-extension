@@ -201,7 +201,7 @@ export class KekaWidget {
               <div class="p-3 rounded-xl flex flex-col items-center justify-center text-center bg-blue-50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30">
                 <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Daily Logout</p>
                 <p class="text-lg font-extrabold text-blue-600 dark:text-blue-400 tracking-tight mt-0.5">${dailyLeaveAt}</p>
-                <p class="text-[8px] text-gray-400 dark:text-gray-500 font-medium italic mt-0.5">(9h target +2m)</p>
+                <p class="text-[8px] text-gray-400 dark:text-gray-500 font-medium italic mt-0.5">(${results.weeklyHours !== undefined ? (results.weeklyHours / 5) : 9}h target +2m)</p>
               </div>
 
               <!-- Weekly Earliest Logout -->

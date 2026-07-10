@@ -134,8 +134,8 @@ export class KekaCalculator {
     let weeklyLeaveTimeDayjs = null;
 
     if (parsedLoginTime) {
-      // A. Daily Logout Time Target
-      const dailyRequiredMinutes = (weeklyHours * 60 / 5) * (minimumPercentage / 100);
+      // A. Daily Logout Time Target (strictly 100% of daily hours)
+      const dailyRequiredMinutes = (weeklyHours * 60 / 5);
       
       if (sessions.length > 0) {
         if (isEffective) {
@@ -221,7 +221,8 @@ export class KekaCalculator {
       isTargetMet: remainingMinutes <= 0,
       isWeeklyTargetMet: remainingMinutes <= 0,
       leaveTimeDayjs: dailyLeaveTimeDayjs,
-      rawLoginTime: loginTime
+      rawLoginTime: loginTime,
+      weeklyHours
     };
   }
 }
