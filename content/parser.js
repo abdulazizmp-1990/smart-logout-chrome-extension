@@ -291,33 +291,75 @@ export class KekaParser {
     const logs = [];
 
     for (const table of tables) {
-      const headers = Array.from(table.querySelectorAll('th, thead td')).map(h => h.innerText.trim().toLowerCase());
+      let headerElements = Array.from(table.querySelectorAll('th, thead td')).filter(el => el.closest('table') === table);
+      let isFirstRowHeader = false;
+      if (headerElements.length === 0) {
+        const firstRow = Array.from(table.querySelectorAll('tr')).find(row => row.closest('table') === table);
+        if (firstRow) {
+          headerElements = Array.from(firstRow.querySelectorAll('td')).filter(el => el.closest('table') === table);
+          isFirstRowHeader = true;
+        }
+      }
+
+      const headers = headerElements.map(h => h.innerText.trim().toLowerCase());
       if (headers.length === 0) continue;
 
       // Find indices for date/day and gross hours
       const dateIdx = headers.findIndex(h => h.includes('date') || h.includes('day'));
-      const grossIdx = headers.findIndex(h => h.includes('gross') || h.includes('total hours'));
-      const effectiveIdx = headers.findIndex(h => h.includes('effective') || h.includes('work hours'));
+      const grossIdx = headers.findIndex(h => h.includes('gross') || h.includes('total hours') || h.includes('total duration') || h.includes('actual'));
+      const effectiveIdx = headers.findIndex(h => h.includes('effective') || h.includes('work hours') || h.includes('work time') || h.includes('net'));
       const breakIdx = headers.findIndex(h => h.includes('break'));
 
       // We need at least gross hours column. Date is optional but highly preferred.
       if (grossIdx === -1) continue;
 
-      const rows = table.querySelectorAll('tbody tr, tr');
-      for (const row of rows) {
-        // Skip header rows if table doesn't use thead/tbody properly
-        if (row.querySelector('th')) continue;
+      const rows = Array.from(table.querySelectorAll('tr')).filter(row => row.closest('table') === table);
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (r === 0 && isFirstRowHeader) continue;
+        if (Array.from(row.children).some(child => child.tagName.toLowerCase() === 'th')) continue;
 
-        const cells = Array.from(row.querySelectorAll('td'));
+        const cells = Array.from(row.children).filter(child => child.tagName.toLowerCase() === 'td');
+        if (cells.length === 0) continue;
+
+        const dateText = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx].innerText.trim() : (cells[0] ? cells[0].innerText.trim() : '');
+
+        // 1. Try parsing as a special day (Leave, WFH, Holiday, Weekly-off) if no duration or short cell count
+        const rowText = row.innerText.toLowerCase();
+        const isLeave = rowText.includes('leave');
+        const isWFH = rowText.includes('work from home') || rowText.includes('wfh');
+        const isHoliday = rowText.includes('holiday');
+        const isWeeklyOff = rowText.includes('weekly-off') || rowText.includes('w-off');
+
+        // Check if there is an actual duration in the row first, to prioritize worked WFH days
+        let grossText = '';
+        if (grossIdx !== -1 && cells.length > grossIdx) {
+          grossText = cells[grossIdx].innerText.trim();
+        }
+
+        const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b|\b\d+\s*m\b/i;
+        const hasDuration = grossText && durationRegex.test(grossText);
+
+        if (!hasDuration && (isLeave || isWFH || isHoliday || isWeeklyOff)) {
+          logs.push({
+            date: dateText || `Day ${logs.length + 1}`,
+            minutes: 0, // credited in calculator
+            effectiveMinutes: 0,
+            grossMinutes: 0,
+            isLeave,
+            isWFH,
+            isHoliday,
+            isWeeklyOff,
+            text: cells.map(c => c.innerText.trim()).join(' | '),
+            isOngoing: false
+          });
+          continue;
+        }
+
+        // 2. If it's a normal day, we require the gross column to exist
         if (cells.length <= grossIdx) continue;
 
-        const grossText = cells[grossIdx].innerText.trim();
-        const dateText = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx].innerText.trim() : '';
-
-        // Validate that gross hours matches expected format: e.g. "9h 21m" or "8h" or "30m"
-        // Also allow ongoing indicator like "4h 30m +"
-        const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b|\b\d+\s*m\b/i;
-        if (durationRegex.test(grossText)) {
+        if (hasDuration) {
           const isOngoing = grossText.includes('+') || (effectiveIdx !== -1 && cells[effectiveIdx] && cells[effectiveIdx].innerText.includes('+'));
           let grossMinutes = parseDurationToMinutes(grossText);
           let effectiveMinutes = grossMinutes;
@@ -362,52 +404,93 @@ export class KekaParser {
     const dayRegex = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b/i;
     const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b/i;
 
-    const cards = doc.querySelectorAll('[class*="card"], [class*="item"], [class*="row"], .attendance-day');
+    // Try to find the specific Keka attendance logs rows first
+    let cards = doc.querySelectorAll('.attendance-logs-row');
+    let isSpecificQuery = true;
+    if (cards.length === 0) {
+      cards = doc.querySelectorAll('[class*="card"], [class*="item"], [class*="row"], .attendance-day');
+      isSpecificQuery = false;
+    }
     
+    const monthRegex = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i;
+
     for (const card of cards) {
       const cardText = card.innerText;
-      if (dayRegex.test(cardText) && durationRegex.test(cardText)) {
-        // Extract day name
-        const dayMatch = cardText.match(dayRegex);
-        const dayName = dayMatch ? dayMatch[0] : 'Day';
+      
+      // If we fall back to generic cards, skip parent containers containing multiple days
+      if (!isSpecificQuery) {
+        const dateMatches = cardText.match(/\b\d{1,2}\s+[a-z]{3}\b/gi) || [];
+        if (dateMatches.length > 1) {
+          continue; // Skip parent containers containing multiple days
+        }
+      }
 
-        // Extract gross hours - in Keka card, there might be multiple hours:
-        // Effective, Break, Gross.
-        // Usually Gross is the maximum hour or labeled "Gross"
-        let minutes = 0;
-        let matchedText = '';
+      // A valid attendance log row must contain a specific date pattern (e.g. "20 Jul" or "Jul 20")
+      const dateRegex = /\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+      const altDateRegex = /(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b/i;
+      const hasDate = dateRegex.test(cardText) || altDateRegex.test(cardText);
+      const isSpecialDay = cardText.toLowerCase().includes('leave') || 
+                           cardText.toLowerCase().includes('holiday') || 
+                           cardText.toLowerCase().includes('weekly-off') || 
+                           cardText.toLowerCase().includes('w-off') ||
+                           cardText.toLowerCase().includes('wfh') ||
+                           cardText.toLowerCase().includes('work from home') ||
+                           cardText.toLowerCase().includes('on duty') ||
+                           cardText.toLowerCase().includes('od');
+
+      if (dayRegex.test(cardText) && hasDate) {
+        // Try to extract a full date first (e.g. "Wed, 15 Jul" or "15 Jul")
+        const fullDateRegex = /\b(?:mon|tue|wed|thu|fri|sat|sun)?\s*,?\s*\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+        const altDateRegex = /(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b/i;
         
-        // Let's check if there's explicit "Gross" label in this card
-        const lines = cardText.split('\n');
-        let grossLine = lines.find(l => l.toLowerCase().includes('gross'));
-        if (grossLine) {
-          const durMatch = grossLine.match(durationRegex);
-          if (durMatch) {
-            minutes = parseDurationToMinutes(durMatch[0]);
-            matchedText = durMatch[0];
+        let dateText = '';
+        const fullDateMatch = cardText.match(fullDateRegex);
+        if (fullDateMatch) {
+          dateText = fullDateMatch[0];
+        } else {
+          const altDateMatch = cardText.match(altDateRegex);
+          if (altDateMatch) {
+            dateText = altDateMatch[0];
+          } else {
+            const dayMatch = cardText.match(dayRegex);
+            dateText = dayMatch ? dayMatch[0] : 'Day';
           }
         }
 
-        // If no explicit label, find all durations and pick the largest one (since Gross = Effective + Break)
-        if (minutes === 0) {
-          const allDurations = cardText.match(new RegExp(durationRegex.source, 'gi'));
-          if (allDurations) {
-            const parsedMins = allDurations.map(d => ({ text: d, mins: parseDurationToMinutes(d) }));
-            parsedMins.sort((a, b) => b.mins - a.mins); // descending
-            if (parsedMins.length > 0) {
-              minutes = parsedMins[0].mins;
-              matchedText = parsedMins[0].text;
-            }
+        // Parse durations: Effective (usually 1st), Break (2nd), Gross (3rd)
+        let effectiveMinutes = 0;
+        let grossMinutes = 0;
+        let matchedText = '';
+
+        const allDurations = cardText.match(new RegExp(durationRegex.source, 'gi'));
+        if (allDurations && allDurations.length > 0) {
+          matchedText = allDurations[0];
+          if (allDurations.length >= 3) {
+            effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+            grossMinutes = parseDurationToMinutes(allDurations[2]);
+            matchedText = allDurations[2]; // Use gross as primary text representation
+          } else if (allDurations.length === 2) {
+            effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+            grossMinutes = parseDurationToMinutes(allDurations[1]);
+            matchedText = allDurations[1];
+          } else {
+            effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+            grossMinutes = effectiveMinutes;
           }
         }
 
-        if (minutes > 0) {
-          const isOngoing = cardText.includes('+') || cardText.toLowerCase().includes('ongoing') || cardText.toLowerCase().includes('punching');
+        const isOngoing = cardText.includes('+') || cardText.toLowerCase().includes('ongoing') || cardText.toLowerCase().includes('punching');
+
+        if (grossMinutes > 0 || isSpecialDay) {
           logs.push({
-            date: dayName,
-            minutes,
-            effectiveMinutes: minutes,
-            grossMinutes: minutes,
+            date: dateText,
+            minutes: grossMinutes,
+            effectiveMinutes,
+            grossMinutes,
+            isLeave: cardText.toLowerCase().includes('leave'),
+            isWFH: cardText.toLowerCase().includes('work from home') || cardText.toLowerCase().includes('wfh'),
+            isHoliday: cardText.toLowerCase().includes('holiday'),
+            isWeeklyOff: cardText.toLowerCase().includes('weekly-off') || cardText.toLowerCase().includes('w-off'),
             text: matchedText,
             isOngoing
           });
@@ -415,14 +498,15 @@ export class KekaParser {
       }
     }
 
-    // Deduplicate logs by day name
-    const seen = new Set();
-    return logs.filter(item => {
+    // Deduplicate logs by date, keeping the one with valid durations if duplicates exist
+    const logMap = {};
+    for (const item of logs) {
       const key = item.date.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+      if (!logMap[key] || item.minutes > logMap[key].minutes) {
+        logMap[key] = item;
+      }
+    }
+    return Object.values(logMap);
   }
 
   /**
@@ -597,6 +681,19 @@ export class KekaParser {
     const timeWithSecondsRegex = /\b\d{1,2}:\d{2}:\d{2}\s*[AP]M\b/gi;
     
     if (!doc.body) return punches;
+
+    // Find main logs tables to exclude them from scanning
+    const mainTables = Array.from(doc.querySelectorAll('table')).filter(table => {
+      let headerElements = Array.from(table.querySelectorAll('th, thead td')).filter(el => el.closest('table') === table);
+      if (headerElements.length === 0) {
+        const firstRow = Array.from(table.querySelectorAll('tr')).find(row => row.closest('table') === table);
+        if (firstRow) {
+          headerElements = Array.from(firstRow.querySelectorAll('td')).filter(el => el.closest('table') === table);
+        }
+      }
+      const headers = headerElements.map(h => h.innerText.trim().toLowerCase());
+      return headers.some(h => h.includes('gross') || h.includes('effective') || h.includes('total hours'));
+    });
     
     const textNodes = [];
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null, false);
@@ -606,6 +703,11 @@ export class KekaParser {
       if (parent) {
         const tagName = parent.tagName.toLowerCase();
         if (tagName === 'script' || tagName === 'style' || tagName === 'noscript') {
+          continue;
+        }
+
+        // Exclude text nodes inside the main attendance logs table
+        if (mainTables.some(table => table.contains(parent))) {
           continue;
         }
       }

@@ -402,22 +402,59 @@
       const tables = doc.querySelectorAll("table");
       const logs = [];
       for (const table of tables) {
-        const headers = Array.from(table.querySelectorAll("th, thead td")).map((h) => h.innerText.trim().toLowerCase());
+        let headerElements = Array.from(table.querySelectorAll("th, thead td")).filter((el) => el.closest("table") === table);
+        let isFirstRowHeader = false;
+        if (headerElements.length === 0) {
+          const firstRow = Array.from(table.querySelectorAll("tr")).find((row) => row.closest("table") === table);
+          if (firstRow) {
+            headerElements = Array.from(firstRow.querySelectorAll("td")).filter((el) => el.closest("table") === table);
+            isFirstRowHeader = true;
+          }
+        }
+        const headers = headerElements.map((h) => h.innerText.trim().toLowerCase());
         if (headers.length === 0) continue;
         const dateIdx = headers.findIndex((h) => h.includes("date") || h.includes("day"));
-        const grossIdx = headers.findIndex((h) => h.includes("gross") || h.includes("total hours"));
-        const effectiveIdx = headers.findIndex((h) => h.includes("effective") || h.includes("work hours"));
+        const grossIdx = headers.findIndex((h) => h.includes("gross") || h.includes("total hours") || h.includes("total duration") || h.includes("actual"));
+        const effectiveIdx = headers.findIndex((h) => h.includes("effective") || h.includes("work hours") || h.includes("work time") || h.includes("net"));
         const breakIdx = headers.findIndex((h) => h.includes("break"));
         if (grossIdx === -1) continue;
-        const rows = table.querySelectorAll("tbody tr, tr");
-        for (const row of rows) {
-          if (row.querySelector("th")) continue;
-          const cells = Array.from(row.querySelectorAll("td"));
-          if (cells.length <= grossIdx) continue;
-          const grossText = cells[grossIdx].innerText.trim();
-          const dateText = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx].innerText.trim() : "";
+        const rows = Array.from(table.querySelectorAll("tr")).filter((row) => row.closest("table") === table);
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          if (r === 0 && isFirstRowHeader) continue;
+          if (Array.from(row.children).some((child) => child.tagName.toLowerCase() === "th")) continue;
+          const cells = Array.from(row.children).filter((child) => child.tagName.toLowerCase() === "td");
+          if (cells.length === 0) continue;
+          const dateText = dateIdx !== -1 && cells[dateIdx] ? cells[dateIdx].innerText.trim() : cells[0] ? cells[0].innerText.trim() : "";
+          const rowText = row.innerText.toLowerCase();
+          const isLeave = rowText.includes("leave");
+          const isWFH = rowText.includes("work from home") || rowText.includes("wfh");
+          const isHoliday = rowText.includes("holiday");
+          const isWeeklyOff = rowText.includes("weekly-off") || rowText.includes("w-off");
+          let grossText = "";
+          if (grossIdx !== -1 && cells.length > grossIdx) {
+            grossText = cells[grossIdx].innerText.trim();
+          }
           const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b|\b\d+\s*m\b/i;
-          if (durationRegex.test(grossText)) {
+          const hasDuration = grossText && durationRegex.test(grossText);
+          if (!hasDuration && (isLeave || isWFH || isHoliday || isWeeklyOff)) {
+            logs.push({
+              date: dateText || `Day ${logs.length + 1}`,
+              minutes: 0,
+              // credited in calculator
+              effectiveMinutes: 0,
+              grossMinutes: 0,
+              isLeave,
+              isWFH,
+              isHoliday,
+              isWeeklyOff,
+              text: cells.map((c) => c.innerText.trim()).join(" | "),
+              isOngoing: false
+            });
+            continue;
+          }
+          if (cells.length <= grossIdx) continue;
+          if (hasDuration) {
             const isOngoing = grossText.includes("+") || effectiveIdx !== -1 && cells[effectiveIdx] && cells[effectiveIdx].innerText.includes("+");
             let grossMinutes = parseDurationToMinutes(grossText);
             let effectiveMinutes = grossMinutes;
@@ -452,54 +489,85 @@
       const logs = [];
       const dayRegex = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b/i;
       const durationRegex = /\b\d+\s*h\s*\d+\s*m\b|\b\d+\s*h\b/i;
-      const cards = doc.querySelectorAll('[class*="card"], [class*="item"], [class*="row"], .attendance-day');
+      let cards = doc.querySelectorAll(".attendance-logs-row");
+      let isSpecificQuery = true;
+      if (cards.length === 0) {
+        cards = doc.querySelectorAll('[class*="card"], [class*="item"], [class*="row"], .attendance-day');
+        isSpecificQuery = false;
+      }
+      const monthRegex = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i;
       for (const card of cards) {
         const cardText = card.innerText;
-        if (dayRegex.test(cardText) && durationRegex.test(cardText)) {
-          const dayMatch = cardText.match(dayRegex);
-          const dayName = dayMatch ? dayMatch[0] : "Day";
-          let minutes = 0;
+        if (!isSpecificQuery) {
+          const dateMatches = cardText.match(/\b\d{1,2}\s+[a-z]{3}\b/gi) || [];
+          if (dateMatches.length > 1) {
+            continue;
+          }
+        }
+        const dateRegex = /\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+        const altDateRegex = /(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b/i;
+        const hasDate = dateRegex.test(cardText) || altDateRegex.test(cardText);
+        const isSpecialDay = cardText.toLowerCase().includes("leave") || cardText.toLowerCase().includes("holiday") || cardText.toLowerCase().includes("weekly-off") || cardText.toLowerCase().includes("w-off") || cardText.toLowerCase().includes("wfh") || cardText.toLowerCase().includes("work from home") || cardText.toLowerCase().includes("on duty") || cardText.toLowerCase().includes("od");
+        if (dayRegex.test(cardText) && hasDate) {
+          const fullDateRegex = /\b(?:mon|tue|wed|thu|fri|sat|sun)?\s*,?\s*\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+          const altDateRegex2 = /(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b/i;
+          let dateText = "";
+          const fullDateMatch = cardText.match(fullDateRegex);
+          if (fullDateMatch) {
+            dateText = fullDateMatch[0];
+          } else {
+            const altDateMatch = cardText.match(altDateRegex2);
+            if (altDateMatch) {
+              dateText = altDateMatch[0];
+            } else {
+              const dayMatch = cardText.match(dayRegex);
+              dateText = dayMatch ? dayMatch[0] : "Day";
+            }
+          }
+          let effectiveMinutes = 0;
+          let grossMinutes = 0;
           let matchedText = "";
-          const lines = cardText.split("\n");
-          let grossLine = lines.find((l) => l.toLowerCase().includes("gross"));
-          if (grossLine) {
-            const durMatch = grossLine.match(durationRegex);
-            if (durMatch) {
-              minutes = parseDurationToMinutes(durMatch[0]);
-              matchedText = durMatch[0];
+          const allDurations = cardText.match(new RegExp(durationRegex.source, "gi"));
+          if (allDurations && allDurations.length > 0) {
+            matchedText = allDurations[0];
+            if (allDurations.length >= 3) {
+              effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+              grossMinutes = parseDurationToMinutes(allDurations[2]);
+              matchedText = allDurations[2];
+            } else if (allDurations.length === 2) {
+              effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+              grossMinutes = parseDurationToMinutes(allDurations[1]);
+              matchedText = allDurations[1];
+            } else {
+              effectiveMinutes = parseDurationToMinutes(allDurations[0]);
+              grossMinutes = effectiveMinutes;
             }
           }
-          if (minutes === 0) {
-            const allDurations = cardText.match(new RegExp(durationRegex.source, "gi"));
-            if (allDurations) {
-              const parsedMins = allDurations.map((d) => ({ text: d, mins: parseDurationToMinutes(d) }));
-              parsedMins.sort((a, b) => b.mins - a.mins);
-              if (parsedMins.length > 0) {
-                minutes = parsedMins[0].mins;
-                matchedText = parsedMins[0].text;
-              }
-            }
-          }
-          if (minutes > 0) {
-            const isOngoing = cardText.includes("+") || cardText.toLowerCase().includes("ongoing") || cardText.toLowerCase().includes("punching");
+          const isOngoing = cardText.includes("+") || cardText.toLowerCase().includes("ongoing") || cardText.toLowerCase().includes("punching");
+          if (grossMinutes > 0 || isSpecialDay) {
             logs.push({
-              date: dayName,
-              minutes,
-              effectiveMinutes: minutes,
-              grossMinutes: minutes,
+              date: dateText,
+              minutes: grossMinutes,
+              effectiveMinutes,
+              grossMinutes,
+              isLeave: cardText.toLowerCase().includes("leave"),
+              isWFH: cardText.toLowerCase().includes("work from home") || cardText.toLowerCase().includes("wfh"),
+              isHoliday: cardText.toLowerCase().includes("holiday"),
+              isWeeklyOff: cardText.toLowerCase().includes("weekly-off") || cardText.toLowerCase().includes("w-off"),
               text: matchedText,
               isOngoing
             });
           }
         }
       }
-      const seen = /* @__PURE__ */ new Set();
-      return logs.filter((item) => {
+      const logMap = {};
+      for (const item of logs) {
         const key = item.date.toLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+        if (!logMap[key] || item.minutes > logMap[key].minutes) {
+          logMap[key] = item;
+        }
+      }
+      return Object.values(logMap);
     }
     /**
      * Strategy 3: Fallback list parsing by text nodes.
@@ -641,6 +709,17 @@
       const punches = [];
       const timeWithSecondsRegex = /\b\d{1,2}:\d{2}:\d{2}\s*[AP]M\b/gi;
       if (!doc.body) return punches;
+      const mainTables = Array.from(doc.querySelectorAll("table")).filter((table) => {
+        let headerElements = Array.from(table.querySelectorAll("th, thead td")).filter((el) => el.closest("table") === table);
+        if (headerElements.length === 0) {
+          const firstRow = Array.from(table.querySelectorAll("tr")).find((row) => row.closest("table") === table);
+          if (firstRow) {
+            headerElements = Array.from(firstRow.querySelectorAll("td")).filter((el) => el.closest("table") === table);
+          }
+        }
+        const headers = headerElements.map((h) => h.innerText.trim().toLowerCase());
+        return headers.some((h) => h.includes("gross") || h.includes("effective") || h.includes("total hours"));
+      });
       const textNodes = [];
       const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null, false);
       let node;
@@ -649,6 +728,9 @@
         if (parent) {
           const tagName = parent.tagName.toLowerCase();
           if (tagName === "script" || tagName === "style" || tagName === "noscript") {
+            continue;
+          }
+          if (mainTables.some((table) => table.contains(parent))) {
             continue;
           }
         }
@@ -720,13 +802,103 @@
       const isTodayEntry = (entry) => {
         if (!entry || !entry.date) return false;
         const dateLower = entry.date.toLowerCase();
-        return entry.isOngoing || dateLower.includes(todayName) || dateLower.includes(todayNameShort) || dateLower.includes(todayDateStr) || dateLower.includes(todayDateStrAlt) || dateLower.includes("today");
+        if (entry.isOngoing || dateLower.includes("today")) return true;
+        const hasDigits = /\d/.test(dateLower);
+        if (hasDigits) {
+          return dateLower.includes(todayDateStr) || dateLower.includes(todayDateStrAlt);
+        } else {
+          return dateLower.includes(todayName) || dateLower.includes(todayNameShort);
+        }
       };
       const isEffective = calculationMode === "effective";
-      const previousCompletedMinutes = grossHoursList.filter((entry) => !isTodayEntry(entry)).reduce((sum, entry) => {
-        const dailyMinutes = isEffective ? entry.effectiveMinutes !== void 0 ? entry.effectiveMinutes : entry.minutes : entry.grossMinutes !== void 0 ? entry.grossMinutes : entry.minutes;
+      const currentDay = now.day();
+      const daysSinceMonday = currentDay === 0 ? 6 : currentDay - 1;
+      const startOfWeek = now.subtract(daysSinceMonday, "day").startOf("day");
+      const endOfWeek = startOfWeek.add(6, "day").endOf("day");
+      const parseEntryDate = (dateText) => {
+        if (!dateText) return null;
+        const cleanText = dateText.replace(/[^a-zA-Z0-9\s,]/g, " ").replace(/\s+/g, " ").trim();
+        let parsed = dayjs_default(cleanText);
+        if (parsed.isValid()) {
+          return parsed.year(now.year());
+        }
+        const hasDigits = /\d/.test(cleanText);
+        if (!hasDigits) {
+          const weekdayIndex = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(cleanText.toLowerCase().substring(0, 3));
+          if (weekdayIndex !== -1) {
+            const offset = weekdayIndex === 0 ? 6 : weekdayIndex - 1;
+            return startOfWeek.add(offset, "day").startOf("day");
+          }
+        }
+        if (cleanText.toLowerCase() === "yesterday") {
+          return now.subtract(1, "day").startOf("day");
+        }
+        const numMatch = cleanText.match(/\b\d{1,2}\b/);
+        if (numMatch) {
+          const dayNum = parseInt(numMatch[0], 10);
+          const monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+          const lowerText = cleanText.toLowerCase();
+          const monthIndex = monthNames.findIndex((m) => lowerText.includes(m));
+          let result = now.date(dayNum);
+          if (monthIndex !== -1) {
+            result = result.month(monthIndex);
+          }
+          if (result.isValid()) return result.year(now.year());
+        }
+        return null;
+      };
+      const isEntryInCurrentWeek = (entry) => {
+        if (!entry || !entry.date) return false;
+        const entryDate = parseEntryDate(entry.date);
+        if (!entryDate) return false;
+        return (entryDate.isAfter(startOfWeek) || entryDate.isSame(startOfWeek, "day")) && (entryDate.isBefore(endOfWeek) || entryDate.isSame(endOfWeek, "day"));
+      };
+      const dailyRequiredMinutes = weeklyHours * 60 / 5;
+      console.log("[Keka Calculator] Weekly Target Required Hours:", weeklyHours, "dailyRequiredMinutes:", dailyRequiredMinutes);
+      console.log("[Keka Calculator] Week start (Monday):", startOfWeek.format("YYYY-MM-DD HH:mm:ss"), "Week end (Sunday):", endOfWeek.format("YYYY-MM-DD HH:mm:ss"));
+      const previousCompletedMinutes = grossHoursList.filter((entry) => {
+        const isToday = isTodayEntry(entry);
+        const inWeek = isEntryInCurrentWeek(entry);
+        const parsedDate = parseEntryDate(entry.date);
+        console.log(`[Keka Calculator] Entry Date: "${entry.date}" -> Parsed Date: ${parsedDate ? parsedDate.format("YYYY-MM-DD") : "null"} | isToday: ${isToday} | inWeek: ${inWeek}`);
+        return !isToday && inWeek;
+      }).reduce((sum, entry) => {
+        let dailyMinutes = 0;
+        if (entry.isWFH || entry.isHoliday) {
+          dailyMinutes = dailyRequiredMinutes;
+        } else if (entry.isLeave || entry.isWeeklyOff) {
+          dailyMinutes = 0;
+        } else {
+          dailyMinutes = isEffective ? entry.effectiveMinutes !== void 0 ? entry.effectiveMinutes : entry.minutes : entry.grossMinutes !== void 0 ? entry.grossMinutes : entry.minutes;
+        }
+        console.log(`[Keka Calculator] Adding dailyMinutes: ${dailyMinutes} (${(dailyMinutes / 60).toFixed(2)}h) for date: "${entry.date}"`);
         return sum + dailyMinutes;
       }, 0);
+      console.log("[Keka Calculator] previousCompletedMinutes sum:", previousCompletedMinutes, `(${(previousCompletedMinutes / 60).toFixed(2)}h)`);
+      const debugEntries = grossHoursList.map((entry) => {
+        const isToday = isTodayEntry(entry);
+        const inWeek = isEntryInCurrentWeek(entry);
+        const parsedDate = parseEntryDate(entry.date);
+        let calculatedMins = 0;
+        if (entry.isWFH || entry.isHoliday) {
+          calculatedMins = dailyRequiredMinutes;
+        } else if (entry.isLeave || entry.isWeeklyOff) {
+          calculatedMins = 0;
+        } else {
+          calculatedMins = isEffective ? entry.effectiveMinutes !== void 0 ? entry.effectiveMinutes : entry.minutes : entry.grossMinutes !== void 0 ? entry.grossMinutes : entry.minutes;
+        }
+        return {
+          date: entry.date,
+          parsedDate: parsedDate ? parsedDate.format("YYYY-MM-DD") : "null",
+          isToday,
+          inWeek,
+          isLeave: entry.isLeave || false,
+          isWFH: entry.isWFH || false,
+          isWeeklyOff: entry.isWeeklyOff || false,
+          isHoliday: entry.isHoliday || false,
+          calculatedMins
+        };
+      });
       let todayWorkedMinutes = 0;
       let parsedLoginTime = null;
       let activeSessionCheckIn = null;
@@ -778,7 +950,13 @@
       if (todayWorkedMinutes === 0) {
         const todayEntry = grossHoursList.find((entry) => isTodayEntry(entry));
         if (todayEntry) {
-          todayWorkedMinutes = isEffective ? todayEntry.effectiveMinutes !== void 0 ? todayEntry.effectiveMinutes : todayEntry.minutes : todayEntry.grossMinutes !== void 0 ? todayEntry.grossMinutes : todayEntry.minutes;
+          if (todayEntry.isWFH || todayEntry.isHoliday) {
+            todayWorkedMinutes = dailyRequiredMinutes;
+          } else if (todayEntry.isLeave || todayEntry.isWeeklyOff) {
+            todayWorkedMinutes = 0;
+          } else {
+            todayWorkedMinutes = isEffective ? todayEntry.effectiveMinutes !== void 0 ? todayEntry.effectiveMinutes : todayEntry.minutes : todayEntry.grossMinutes !== void 0 ? todayEntry.grossMinutes : todayEntry.minutes;
+          }
         }
       }
       const completedMinutes = previousCompletedMinutes + todayWorkedMinutes;
@@ -789,10 +967,10 @@
       let weeklyLeaveTimeFormatted = "N/A";
       let weeklyLeaveTimeDayjs = null;
       if (parsedLoginTime) {
-        const dailyRequiredMinutes = weeklyHours * 60 / 5;
+        const dailyRequiredMinutes2 = weeklyHours * 60 / 5;
         if (sessions.length > 0) {
           if (isEffective) {
-            const remainingEffectiveNeeded = Math.max(0, dailyRequiredMinutes - completedSessionsSum);
+            const remainingEffectiveNeeded = Math.max(0, dailyRequiredMinutes2 - completedSessionsSum);
             const baseTime = activeSessionCheckIn ? now.hour(activeSessionCheckIn.hour()).minute(activeSessionCheckIn.minute()).second(activeSessionCheckIn.second()) : now;
             const needsBreakOffset = sessions.length <= 1;
             if (needsBreakOffset) {
@@ -804,14 +982,14 @@
             const firstCheckIn = parseTime(sessions[0].checkIn);
             if (firstCheckIn) {
               const firstCheckInToday = now.hour(firstCheckIn.hour()).minute(firstCheckIn.minute()).second(firstCheckIn.second());
-              dailyLeaveTimeDayjs = firstCheckInToday.add(dailyRequiredMinutes, "minute");
+              dailyLeaveTimeDayjs = firstCheckInToday.add(dailyRequiredMinutes2, "minute");
             }
           }
         } else {
           if (isEffective) {
-            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, "minute").add(lunchBreakMinutes, "minute");
+            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes2, "minute").add(lunchBreakMinutes, "minute");
           } else {
-            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes, "minute");
+            dailyLeaveTimeDayjs = parsedLoginTime.add(dailyRequiredMinutes2, "minute");
           }
         }
         if (dailyLeaveTimeDayjs) {
@@ -866,7 +1044,10 @@
         isWeeklyTargetMet: remainingMinutes <= 0,
         leaveTimeDayjs: dailyLeaveTimeDayjs,
         rawLoginTime: loginTime,
-        weeklyHours
+        weeklyHours,
+        debugEntries,
+        weekStartStr: startOfWeek.format("YYYY-MM-DD"),
+        weekEndStr: endOfWeek.format("YYYY-MM-DD")
       };
     }
   };
@@ -1043,6 +1224,25 @@
                 <p class="text-[9px] text-gray-500 dark:text-gray-400 font-medium tracking-wide uppercase">Weekly Logout</p>
                 <p class="text-lg font-extrabold ${weeklyTargetMet ? "text-green-600 dark:text-green-400" : "text-indigo-600 dark:text-indigo-400"} tracking-tight mt-0.5">${weeklyLeaveAt}</p>
                 <p class="text-[8px] ${weeklyTargetMet ? "text-green-500 dark:text-green-500 font-semibold" : "text-gray-400 dark:text-gray-500 font-medium italic"} mt-0.5">${weeklyTargetMet ? "Target Completed!" : "(weekly target +2m)"}</p>
+              </div>
+            </div>
+
+            <!-- Debug Info -->
+            <div class="text-[9px] text-gray-500 dark:text-gray-400 border-t border-gray-150 dark:border-gray-800 pt-2 font-mono flex flex-col gap-1 select-text">
+              <div class="flex justify-between font-semibold">
+                <span>Week: ${results.weekStartStr || "--"} to ${results.weekEndStr || "--"}</span>
+              </div>
+              <div class="max-h-20 overflow-y-auto bg-gray-50 dark:bg-gray-950/40 p-1 rounded border border-gray-100 dark:border-gray-850 flex flex-col gap-0.5">
+                ${results.debugEntries ? results.debugEntries.map((e) => {
+        const type = e.isLeave ? "L" : e.isWFH ? "W" : e.isWeeklyOff ? "O" : e.isHoliday ? "H" : " ";
+        const status = e.isToday ? "TOD" : e.inWeek ? "IN " : "OUT";
+        const mins = e.calculatedMins;
+        const hoursStr = mins > 0 ? `${(mins / 60).toFixed(1)}h` : "0h";
+        return `<div class="truncate border-b border-gray-200/30 dark:border-gray-800/30 pb-0.5 flex justify-between">
+                    <span>${e.date.split(",")[1] || e.date} (${e.parsedDate})</span>
+                    <span>${type} | ${status} | ${hoursStr}</span>
+                  </div>`;
+      }).join("") : ""}
               </div>
             </div>
 
@@ -1232,7 +1432,7 @@
      * Initializes the content script.
      */
     async init() {
-      console.log("[Keka Leave Calculator] Initializing content script...");
+      console.log("[Keka Leave Calculator] Initializing content script (version: 1.0.0-FIX-V3)...");
       this.settings = await StorageManager.getSettings();
       this.widget = new KekaWidget();
       if (this.settings.widgetEnabled) {

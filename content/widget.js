@@ -212,6 +212,25 @@ export class KekaWidget {
               </div>
             </div>
 
+            <!-- Debug Info -->
+            <div class="text-[9px] text-gray-500 dark:text-gray-400 border-t border-gray-150 dark:border-gray-800 pt-2 font-mono flex flex-col gap-1 select-text">
+              <div class="flex justify-between font-semibold">
+                <span>Week: ${results.weekStartStr || '--'} to ${results.weekEndStr || '--'}</span>
+              </div>
+              <div class="max-h-20 overflow-y-auto bg-gray-50 dark:bg-gray-950/40 p-1 rounded border border-gray-100 dark:border-gray-850 flex flex-col gap-0.5">
+                ${results.debugEntries ? results.debugEntries.map(e => {
+                  const type = e.isLeave ? 'L' : (e.isWFH ? 'W' : (e.isWeeklyOff ? 'O' : (e.isHoliday ? 'H' : ' ')));
+                  const status = e.isToday ? 'TOD' : (e.inWeek ? 'IN ' : 'OUT');
+                  const mins = e.calculatedMins;
+                  const hoursStr = mins > 0 ? `${(mins/60).toFixed(1)}h` : '0h';
+                  return `<div class="truncate border-b border-gray-200/30 dark:border-gray-800/30 pb-0.5 flex justify-between">
+                    <span>${e.date.split(',')[1] || e.date} (${e.parsedDate})</span>
+                    <span>${type} | ${status} | ${hoursStr}</span>
+                  </div>`;
+                }).join('') : ''}
+              </div>
+            </div>
+
           </div>
         `}
       </div>

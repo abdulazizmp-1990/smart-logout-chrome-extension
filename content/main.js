@@ -21,7 +21,7 @@ class KekaContentScript {
    * Initializes the content script.
    */
   async init() {
-    console.log('[Keka Leave Calculator] Initializing content script...');
+    console.log('[Keka Leave Calculator] Initializing content script (version: 1.0.0-FIX-V3)...');
 
     // 1. Load initial settings
     this.settings = await StorageManager.getSettings();

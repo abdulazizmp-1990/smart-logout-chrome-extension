@@ -30,24 +30,129 @@ export class KekaCalculator {
     const isTodayEntry = (entry) => {
       if (!entry || !entry.date) return false;
       const dateLower = entry.date.toLowerCase();
-      return entry.isOngoing ||
-             dateLower.includes(todayName) || 
-             dateLower.includes(todayNameShort) || 
-             dateLower.includes(todayDateStr) || 
-             dateLower.includes(todayDateStrAlt) ||
-             dateLower.includes('today');
+      if (entry.isOngoing || dateLower.includes('today')) return true;
+      
+      const hasDigits = /\d/.test(dateLower);
+      if (hasDigits) {
+        return dateLower.includes(todayDateStr) || dateLower.includes(todayDateStrAlt);
+      } else {
+        return dateLower.includes(todayName) || dateLower.includes(todayNameShort);
+      }
     };
 
-    // 3. Sum up Completed Minutes for PREVIOUS days
+    // 3. Sum up Completed Minutes for PREVIOUS days in the current week
     const isEffective = calculationMode === 'effective';
+    
+    // Monday is day 1, Sunday is day 0/7.
+    const currentDay = now.day();
+    const daysSinceMonday = currentDay === 0 ? 6 : currentDay - 1;
+    const startOfWeek = now.subtract(daysSinceMonday, 'day').startOf('day');
+    const endOfWeek = startOfWeek.add(6, 'day').endOf('day');
+
+    const parseEntryDate = (dateText) => {
+      if (!dateText) return null;
+      const cleanText = dateText.replace(/[^a-zA-Z0-9\s,]/g, ' ').replace(/\s+/g, ' ').trim();
+      
+      let parsed = dayjs(cleanText);
+      if (parsed.isValid()) {
+        return parsed.year(now.year());
+      }
+      
+      // Try fallback weekday parsing (e.g. "Monday", "Mon", etc.)
+      const hasDigits = /\d/.test(cleanText);
+      if (!hasDigits) {
+        const weekdayIndex = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(cleanText.toLowerCase().substring(0, 3));
+        if (weekdayIndex !== -1) {
+          const offset = weekdayIndex === 0 ? 6 : weekdayIndex - 1;
+          return startOfWeek.add(offset, 'day').startOf('day');
+        }
+      }
+
+      if (cleanText.toLowerCase() === 'yesterday') {
+        return now.subtract(1, 'day').startOf('day');
+      }
+
+      const numMatch = cleanText.match(/\b\d{1,2}\b/);
+      if (numMatch) {
+        const dayNum = parseInt(numMatch[0], 10);
+        const monthNames = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+        const lowerText = cleanText.toLowerCase();
+        const monthIndex = monthNames.findIndex(m => lowerText.includes(m));
+        
+        let result = now.date(dayNum);
+        if (monthIndex !== -1) {
+          result = result.month(monthIndex);
+        }
+        if (result.isValid()) return result.year(now.year());
+      }
+      return null;
+    };
+
+    const isEntryInCurrentWeek = (entry) => {
+      if (!entry || !entry.date) return false;
+      const entryDate = parseEntryDate(entry.date);
+      if (!entryDate) return false;
+      
+      return (entryDate.isAfter(startOfWeek) || entryDate.isSame(startOfWeek, 'day')) &&
+             (entryDate.isBefore(endOfWeek) || entryDate.isSame(endOfWeek, 'day'));
+    };
+
+    const dailyRequiredMinutes = (weeklyHours * 60 / 5);
+
+    console.log('[Keka Calculator] Weekly Target Required Hours:', weeklyHours, 'dailyRequiredMinutes:', dailyRequiredMinutes);
+    console.log('[Keka Calculator] Week start (Monday):', startOfWeek.format('YYYY-MM-DD HH:mm:ss'), 'Week end (Sunday):', endOfWeek.format('YYYY-MM-DD HH:mm:ss'));
+
     const previousCompletedMinutes = grossHoursList
-      .filter(entry => !isTodayEntry(entry))
+      .filter(entry => {
+        const isToday = isTodayEntry(entry);
+        const inWeek = isEntryInCurrentWeek(entry);
+        const parsedDate = parseEntryDate(entry.date);
+        console.log(`[Keka Calculator] Entry Date: "${entry.date}" -> Parsed Date: ${parsedDate ? parsedDate.format('YYYY-MM-DD') : 'null'} | isToday: ${isToday} | inWeek: ${inWeek}`);
+        return !isToday && inWeek;
+      })
       .reduce((sum, entry) => {
-        const dailyMinutes = isEffective
-          ? (entry.effectiveMinutes !== undefined ? entry.effectiveMinutes : entry.minutes)
-          : (entry.grossMinutes !== undefined ? entry.grossMinutes : entry.minutes);
+        let dailyMinutes = 0;
+        if (entry.isWFH || entry.isHoliday) {
+          dailyMinutes = dailyRequiredMinutes;
+        } else if (entry.isLeave || entry.isWeeklyOff) {
+          dailyMinutes = 0;
+        } else {
+          dailyMinutes = isEffective
+            ? (entry.effectiveMinutes !== undefined ? entry.effectiveMinutes : entry.minutes)
+            : (entry.grossMinutes !== undefined ? entry.grossMinutes : entry.minutes);
+        }
+        console.log(`[Keka Calculator] Adding dailyMinutes: ${dailyMinutes} (${(dailyMinutes / 60).toFixed(2)}h) for date: "${entry.date}"`);
         return sum + dailyMinutes;
       }, 0);
+
+    console.log('[Keka Calculator] previousCompletedMinutes sum:', previousCompletedMinutes, `(${(previousCompletedMinutes / 60).toFixed(2)}h)`);
+
+    const debugEntries = grossHoursList.map(entry => {
+      const isToday = isTodayEntry(entry);
+      const inWeek = isEntryInCurrentWeek(entry);
+      const parsedDate = parseEntryDate(entry.date);
+      let calculatedMins = 0;
+      if (entry.isWFH || entry.isHoliday) {
+        calculatedMins = dailyRequiredMinutes;
+      } else if (entry.isLeave || entry.isWeeklyOff) {
+        calculatedMins = 0;
+      } else {
+        calculatedMins = isEffective
+          ? (entry.effectiveMinutes !== undefined ? entry.effectiveMinutes : entry.minutes)
+          : (entry.grossMinutes !== undefined ? entry.grossMinutes : entry.minutes);
+      }
+      return {
+        date: entry.date,
+        parsedDate: parsedDate ? parsedDate.format('YYYY-MM-DD') : 'null',
+        isToday,
+        inWeek,
+        isLeave: entry.isLeave || false,
+        isWFH: entry.isWFH || false,
+        isWeeklyOff: entry.isWeeklyOff || false,
+        isHoliday: entry.isHoliday || false,
+        calculatedMins
+      };
+    });
 
     // 4. Calculate Today's worked minutes so far
     let todayWorkedMinutes = 0;
@@ -114,9 +219,15 @@ export class KekaCalculator {
     if (todayWorkedMinutes === 0) {
       const todayEntry = grossHoursList.find(entry => isTodayEntry(entry));
       if (todayEntry) {
-        todayWorkedMinutes = isEffective
-          ? (todayEntry.effectiveMinutes !== undefined ? todayEntry.effectiveMinutes : todayEntry.minutes)
-          : (todayEntry.grossMinutes !== undefined ? todayEntry.grossMinutes : todayEntry.minutes);
+        if (todayEntry.isWFH || todayEntry.isHoliday) {
+          todayWorkedMinutes = dailyRequiredMinutes;
+        } else if (todayEntry.isLeave || todayEntry.isWeeklyOff) {
+          todayWorkedMinutes = 0;
+        } else {
+          todayWorkedMinutes = isEffective
+            ? (todayEntry.effectiveMinutes !== undefined ? todayEntry.effectiveMinutes : todayEntry.minutes)
+            : (todayEntry.grossMinutes !== undefined ? todayEntry.grossMinutes : todayEntry.minutes);
+        }
       }
     }
 
@@ -222,7 +333,10 @@ export class KekaCalculator {
       isWeeklyTargetMet: remainingMinutes <= 0,
       leaveTimeDayjs: dailyLeaveTimeDayjs,
       rawLoginTime: loginTime,
-      weeklyHours
+      weeklyHours,
+      debugEntries,
+      weekStartStr: startOfWeek.format('YYYY-MM-DD'),
+      weekEndStr: endOfWeek.format('YYYY-MM-DD')
     };
   }
 }
