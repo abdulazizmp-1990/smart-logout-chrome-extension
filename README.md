@@ -1,4 +1,4 @@
-# Keka Leave Time Calculator Chrome Extension
+# Keka Logout Time Calculator Chrome Extension
 
 A production-ready Manifest V3 Chrome Extension that works natively on the Keka HRMS Attendance Logs page. It parses attendance logs directly from the DOM, calculates the earliest logout time today to meet the weekly hours policy, and displays it in a sleek popup dashboard and a draggable, collapsible floating widget.
 

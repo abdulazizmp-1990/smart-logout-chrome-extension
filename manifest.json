@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Keka Leave Time Calculator",
+  "name": "Keka Logout Time Calculator",
   "version": "1.0.0",
   "description": "Calculates earliest weekly logout time and attendance progress from Keka Attendance page logs.",
   "icons": {
